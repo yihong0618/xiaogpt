@@ -570,15 +570,28 @@
   }
 
   function detectVendor(fullModel, apiBase) {
-    var model = fullModel || '';
+    var model = (fullModel || '').trim();
+    var lower = model.toLowerCase();
     var provider = model.indexOf(':') >= 0 ? model.split(':')[0].toLowerCase() : '';
     var base = (apiBase || '').toLowerCase();
     if (base.indexOf('dashscope') >= 0) return 'qwen';
+    if (base.indexOf('volces.com') >= 0) return 'doubao';
+    if (base.indexOf('deepseek.com') >= 0) return 'deepseek';
+    if (base.indexOf('moonshot') >= 0) return 'moonshot';
+    if (base.indexOf('bigmodel.cn') >= 0) return 'zai';
     if (provider === 'doubao') return 'doubao';
     if (provider === 'deepseek') return 'deepseek';
     if (provider === 'moonshot') return 'moonshot';
     if (provider === 'zai') return 'zai';
     if (provider === 'openai') return 'openai';
+    if (!provider) {
+      if (lower.indexOf('doubao') === 0 || lower.indexOf('seed-') === 0) return 'doubao';
+      if (lower.indexOf('deepseek') === 0) return 'deepseek';
+      if (lower.indexOf('qwen') === 0) return 'qwen';
+      if (lower.indexOf('glm') === 0) return 'zai';
+      if (lower.indexOf('moonshot') === 0 || lower.indexOf('kimi') === 0) return 'moonshot';
+      if (lower.indexOf('gpt-') === 0 || lower.indexOf('o1') === 0 || lower.indexOf('o3') === 0 || lower.indexOf('o4') === 0) return 'openai';
+    }
     return 'custom';
   }
 
