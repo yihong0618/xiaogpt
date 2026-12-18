@@ -148,6 +148,11 @@ class MiGPT:
             self.paused = False
             self._emit("resume")
 
+    def record_error(self, message: str) -> None:
+        """Expose the last runtime failure to the web console."""
+        self.last_error = message
+        self._emit("error", message=message)
+
     async def close(self):
         if "chatbot" in self.__dict__:
             await self.chatbot.close()

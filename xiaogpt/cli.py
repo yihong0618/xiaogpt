@@ -3,7 +3,7 @@ import asyncio
 import getpass
 import sys
 
-from xiaogpt.config_store import ConfigStore, ConfigError
+from xiaogpt.config_store import ConfigStore, ConfigError, redact_text
 from xiaogpt.config import Config
 from xiaogpt.web.auth import PasswordError, hash_password, validate_password_strength
 from xiaogpt.web.server import (
@@ -257,8 +257,31 @@ def main():
         else:
             print("[xiaogpt] Web 管理服务已禁用（web.enabled=false 或 --no-web）")
 
+        # Web 管理中心是独立入口：小米账号/设备连不上时不要退出，退避重试即可，
+        # 这样用户可以在网页里补账号、改设备或手动重连。
+        keep_alive = bool(web.get("enabled", True)) and runner is not None
+        delay = 30
         try:
-            await miboy.run_forever()
+            while True:
+                try:
+                    await miboy.run_forever()
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    message = redact_text(f"{type(exc).__name__}: {exc}")
+                    miboy.record_error(message)
+                    print(f"[xiaogpt] 连接小米服务失败：{message}", file=sys.stderr)
+                    if not keep_alive:
+                        raise
+                    print(
+                        f"[xiaogpt] Web 管理中心继续运行，{delay} 秒后自动重试；"
+                        "请在网页「系统与安全」中检查账号与设备配置",
+                        file=sys.stderr,
+                    )
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 300)
+                    continue
         finally:
             if runner is not None:
                 try:
