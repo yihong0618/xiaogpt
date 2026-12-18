@@ -1904,6 +1904,7 @@ function resetProfileForm() {
       if (document.hidden) return;
       if ($('app-view').classList.contains('hidden')) return;
       refreshStatus();
+      if (state.activeTab === 'chat') refreshSession();
     }, 8000);
   }
 
@@ -1944,6 +1945,11 @@ function resetProfileForm() {
     $('btn-pause-2').addEventListener('click', function () { pauseAction(false); });
     $('btn-resume-2').addEventListener('click', function () { pauseAction(true); });
     $('btn-refresh').addEventListener('click', function () { refreshAll(); });
+    $('btn-refresh-session').addEventListener('click', async function () {
+      setBusy(this, true);
+      await refreshSession();
+      setBusy(this, false);
+    });
     $('btn-reload').addEventListener('click', onReload);
     $('btn-devices').addEventListener('click', onDevices);
     $('btn-ask').addEventListener('click', onAsk);
