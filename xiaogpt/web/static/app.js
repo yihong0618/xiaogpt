@@ -30,39 +30,53 @@
     deepseek: {
       label: 'DeepSeek', provider: 'deepseek', apiBase: '', apiFormat: '',
       models: ['deepseek-chat', 'deepseek-reasoner'],
+      tokenLimit: 5000000,
+      quotaHint: '参考 DeepSeek 新用户约 500 万 tokens 免费额度（以官网实际到账为准，可自行修改；0 = 不限）。',
       hint: '模型填 deepseek-chat（快速）或 deepseek-reasoner（思考）；也可以在下面“思考模式”里切换。'
     },
     doubao: {
       label: '豆包（火山方舟）', provider: 'doubao', apiBase: '', apiFormat: '',
       models: ['doubao-seed-1-6-250615', 'doubao-seed-1-6-flash-250615'],
+      tokenLimit: 500000,
+      quotaHint: '参考火山方舟新用户每模型 50 万 tokens 免费额度（另有每日协作奖励，以控制台为准，可自行修改；0 = 不限）。',
       hint: '模型填火山方舟的模型 ID 或接入点 ep-xxxx；支持“思考模式”开关。'
     },
     qwen: {
       label: '通义千问（阿里云百炼）', provider: 'openai',
       apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiFormat: 'chat',
       models: ['qwen-plus', 'qwen-turbo', 'qwen3-max'],
+      tokenLimit: 1000000,
+      quotaHint: '参考阿里云百炼新用户每模型 100 万 tokens 免费额度（90 天有效，以控制台为准，可自行修改；0 = 不限）。',
       hint: '已自动填好百炼兼容地址；“思考模式”会映射为 enable_thinking。'
     },
     openai: {
       label: 'OpenAI', provider: 'openai', apiBase: '', apiFormat: '',
       models: ['gpt-4o-mini', 'gpt-5-mini', 'gpt-5'],
+      tokenLimit: 0,
+      quotaHint: 'OpenAI 官方 API 无默认免费额度（按量计费），默认 0 = 不限；如需控制花费可自行填写限额。',
       hint: 'OpenAI 推理模型支持“思考模式”；gpt-4o 等普通模型会忽略该开关。'
     },
     moonshot: {
       label: '月之暗面 Kimi', provider: 'moonshot',
       apiBase: 'https://api.moonshot.cn/v1', apiFormat: '',
       models: ['kimi-k2-0905-preview', 'kimi-latest'],
+      tokenLimit: 3000000,
+      quotaHint: '参考 Kimi 新用户 15 元代金券/约 300 万 tokens 测试额度（以控制台为准，可自行修改；0 = 不限）。',
       hint: '已填好国内站地址，可在“高级配置”里修改。'
     },
     zai: {
       label: '智谱 GLM', provider: 'zai',
       apiBase: 'https://open.bigmodel.cn/api/paas/v4', apiFormat: '',
       models: ['glm-4.6'],
+      tokenLimit: 0,
+      quotaHint: '智谱部分 Flash 模型免费、GLM-4.6 等按量计费，没有统一免费额度（默认 0 = 不限，可自行填写限额）。',
       hint: '已填好智谱开放平台地址，可在“高级配置”里修改。'
     },
     custom: {
       label: '自定义（自己填 provider:model）', provider: '', apiBase: '', apiFormat: '',
       models: [],
+      tokenLimit: 0,
+      quotaHint: '自定义服务商默认 0 = 不限；可按平台免费额度自行填写 Token 总量限额。',
       hint: '模型栏直接填完整格式 provider:model，例如 ollama:llama3。'
     }
   };
@@ -715,6 +729,10 @@
       modelInput.value = '';
       $(prefix + '-api-base').value = vendor.apiBase;
       $(prefix + '-api-format').value = vendor.apiFormat;
+      if (prefix === 'pf') {
+        $('pf-token-limit').value = vendor.tokenLimit || 0;
+        $('pf-quota-hint').textContent = vendor.quotaHint || '';
+      }
     }
     $(prefix + '-vendor-hint').textContent = vendor.hint || '';
     if (!keepModel) $(prefix + '-advanced').open = vendorKey === 'custom';
@@ -1039,6 +1057,7 @@ function resetProfileForm() {
     $('pf-thinking').value = '';
     $('pf-token-limit').value = 0;
     fillModelFields('pf', '', '', '', '', {});
+    $('pf-quota-hint').textContent = VENDORS.custom.quotaHint || '';
     $('pf-advanced').open = false;
     $('btn-save-profile').textContent = '保存配置';
     $('profile-test-result').classList.add('hidden');
@@ -1056,6 +1075,8 @@ function resetProfileForm() {
       fillModelFields('pf', profile.model || '', profile.api_base || '', profile.api_format || '', profile.proxy || '', profile.gpt_options || {});
       $('pf-thinking').value = THINKING_LABELS[profile.thinking || ''] !== undefined ? (profile.thinking || '') : '';
       $('pf-token-limit').value = profile.token_limit || 0;
+      var pv = VENDORS[detectVendor(profile.model, profile.api_base)] || VENDORS.custom;
+      $('pf-quota-hint').textContent = pv.quotaHint || '';
       if (detectVendor(profile.model, profile.api_base) === 'custom') $('pf-advanced').open = true;
       $('btn-save-profile').textContent = '保存修改';
     } else {

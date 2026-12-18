@@ -156,8 +156,9 @@
                   <option value="on">思考模式（开启推理，回答更稳）</option>
                 </select>
               </label>
-              <label class="field"><span>Token 总量限额（0 = 不限，用完自动切下一个模型）</span><input id="pf-token-limit" type="number" min="0" step="1000" placeholder="例如 1000000"></label>
+              <label class="field"><span>Token 总量限额（0 = 不限，用完自动切下一个模型）</span><input id="pf-token-limit" type="number" min="0" step="1000" placeholder="选择服务商后自动填入参考免费额度"></label>
             </div>
+            <p id="pf-quota-hint" class="hint"></p>
             <p id="pf-vendor-hint" class="hint"></p>
             <details id="pf-advanced" class="advanced-box">
               <summary>高级配置（一般不用改）</summary>
