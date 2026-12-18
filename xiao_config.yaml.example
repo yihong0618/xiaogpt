@@ -58,3 +58,28 @@ volc_secret_key: ""
 tts: mi
 # TTS 参数字典，参考 https://github.com/frostming/tetos 获取可用参数
 tts_options: {}
+
+# ===== Web 管理中心 =====
+# 监听地址默认仅本机 127.0.0.1；监听非回环地址前必须先设置管理员密码
+# （运行 `xiaogpt --set-web-password` 或设置环境变量 XIAOGPT_WEB_PASSWORD）
+web:
+  enabled: true
+  host: 127.0.0.1
+  port: 9528
+  # password_hash 由 `xiaogpt --set-web-password` 生成，保存 scrypt 哈希，不是明文密码
+
+# ===== 模型配置档案（由 Web 管理中心维护，可保存多个模型一键切换）=====
+# active_provider: ""
+# providers:
+#   - id: "p1"
+#     name: "OpenAI 主力"
+#     model: "openai:gpt-4o-mini"
+#     api_key: ""  # 保存时自动加密迁移到 secrets.yaml
+#     api_base: null
+#     api_format: null
+#     gpt_options: {}
+#     proxy: null
+
+# 说明：password / cookie / api_key / volc_*_key / 配置文件中的 tts_options 密钥字段等
+# 敏感信息在首次启动时会自动迁移到加密的 secrets.yaml（enc:v1: 密文），
+# config.yaml 中只保留非敏感配置；不要再手动把密钥写回 config.yaml。

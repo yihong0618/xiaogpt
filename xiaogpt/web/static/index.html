@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>xiaogpt 管理中心</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="login-view" class="login-view hidden">
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="brand-mark">小</div>
+      <h1>xiaogpt 管理中心</h1>
+      <p class="muted">请输入管理员密码登录。所有敏感配置均加密保存。</p>
+      <label class="field">
+        <span>管理员密码</span>
+        <input id="login-password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+      </label>
+      <button id="btn-login" class="btn primary block" type="submit">登录</button>
+      <p id="login-hint" class="hint hidden"></p>
+      <p id="login-error" class="error hidden"></p>
+    </form>
+  </div>
+
+  <div id="app-view" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark small">小</div>
+        <div>
+          <div class="brand-name">xiaogpt</div>
+          <div class="brand-sub">管理中心</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-tab="overview" type="button">总览</button>
+        <button class="nav-item" data-tab="models" type="button">模型 API</button>
+        <button class="nav-item" data-tab="chat" type="button">对话接管</button>
+        <button class="nav-item" data-tab="wake" type="button">唤醒词与提示词</button>
+        <button class="nav-item" data-tab="tts" type="button">语音 TTS</button>
+        <button class="nav-item" data-tab="system" type="button">系统与安全</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="side-version" class="muted small">版本 -</div>
+        <button id="btn-logout" class="btn ghost small-btn" type="button">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">总览</h1>
+          <div id="top-sub" class="muted small">正在加载…</div>
+        </div>
+        <div class="top-actions">
+          <span id="pause-badge" class="badge">运行中</span>
+          <button id="btn-toggle-pause" class="btn" type="button">暂停接管</button>
+        </div>
+      </header>
+
+      <section id="tab-overview" class="tab-panel active">
+        <div class="stat-grid">
+          <div class="card stat"><div class="stat-label">接管状态</div><div id="ov-state" class="stat-value">-</div><div id="ov-state-sub" class="stat-sub muted"></div></div>
+          <div class="card stat"><div class="stat-label">当前模型</div><div id="ov-model" class="stat-value small-value">-</div><div id="ov-provider-sub" class="stat-sub muted"></div></div>
+          <div class="card stat"><div class="stat-label">当前 TTS</div><div id="ov-tts" class="stat-value">-</div><div class="stat-sub muted">语音播报引擎</div></div>
+          <div class="card stat"><div class="stat-label">唤醒词</div><div id="ov-keyword" class="stat-value small-value">-</div><div class="stat-sub muted">触发转发的口令</div></div>
+          <div class="card stat"><div class="stat-label">小米账号</div><div id="ov-login" class="stat-value">-</div><div id="ov-token-sub" class="stat-sub muted"></div></div>
+          <div class="card stat"><div class="stat-label">当前设备</div><div id="ov-device" class="stat-value small-value">-</div><div id="ov-hardware-sub" class="stat-sub muted"></div></div>
+          <div class="card stat"><div class="stat-label">最近轮询</div><div id="ov-poll" class="stat-value small-value">-</div><div id="ov-uptime" class="stat-sub muted"></div></div>
+          <div class="card stat"><div class="stat-label">最近错误</div><div id="ov-error" class="stat-value small-value">-</div><div class="stat-sub muted">自动脱敏显示</div></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>快捷操作</h2></div>
+            <div class="btn-row">
+              <button id="btn-refresh" class="btn" type="button">刷新状态</button>
+              <button id="btn-reload" class="btn" type="button">重载配置文件</button>
+              <button id="btn-devices" class="btn" type="button">获取设备列表</button>
+            </div>
+            <div id="devices-list" class="list muted small"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>手动试问</h2></div>
+            <label class="field">
+              <span>输入一句话，直接调用当前模型</span>
+              <textarea id="ask-text" rows="3" placeholder="例如：用一句话介绍你自己"></textarea>
+            </label>
+            <div class="btn-row">
+              <label class="check"><input id="ask-speak" type="checkbox"><span>并让小爱播报回答</span></label>
+              <button id="btn-ask" class="btn primary" type="button">发送试问</button>
+            </div>
+            <div id="ask-result" class="answer-box hidden"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>最近一轮问答</h2></div>
+          <div id="ov-lastqa" class="qa-empty muted">暂无问答记录</div>
+        </div>
+
+        <div class="card" id="usage-card">
+          <div class="card-head">
+            <h2>Token 用量与限额</h2>
+            <span id="usage-badge" class="badge muted-badge">未统计</span>
+          </div>
+          <p class="muted small">统计当前模型（<span id="usage-model">-</span>）的 tokens 消耗。限额填 <strong>0</strong> 表示不限制；达到任一限额会自动停止接管，跨日/周/月自动恢复，也可以点“手动恢复接管”在本周期内继续使用。想按模型轮流使用：在下方「模型配置档案」里建多个模型并填各自的 Token 总量限额，当前模型用完会自动按列表顺序切到下一个。</p>
+          <div id="usage-current" class="provider-meta"></div>
+          <form id="usage-form" autocomplete="off">
+            <div class="form-grid">
+              <label class="field"><span>每日限额（tokens）</span><input id="ul-daily" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+              <label class="field"><span>每周限额（tokens）</span><input id="ul-weekly" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+              <label class="field"><span>每月限额（tokens）</span><input id="ul-monthly" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+              <label class="field"><span>总量限额（tokens）</span><input id="ul-total" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+            </div>
+            <p class="hint" id="usage-reset"></p>
+            <div class="btn-row">
+              <button id="btn-save-usage-limits" class="btn primary" type="submit">保存限额</button>
+              <button id="btn-usage-resume" class="btn" type="button">手动恢复接管</button>
+            </div>
+          </form>
+          <div id="usage-models" class="muted small"></div>
+        </div>
+      </section>
+
+      <section id="tab-models" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么用（3 步）：</strong>① 点下方「新建配置」→ 选服务商、填模型和 API Key → 点「保存配置」；② 想用哪个模型，就点它旁边的「置顶」，它会变成当前模型，其他模型自动往下排；③ 点「测试连接」确认能用。<br>
+          <strong>自动轮换：</strong>每个模型可以填「Token 总量限额」，当前模型用完会自动按列表顺序切到下一个还有额度的模型，全部用完才停止接管。<br>
+          <strong>思考模式：</strong>平时选「快速模式」响应更快；复杂问题选「思考模式」；不确定就选「默认」。其他参数都不用管，收在「高级配置」里。
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>当前模型</h2>
+            <span class="muted small">正在使用，自动同步</span>
+          </div>
+          <div id="current-model-summary" class="provider-meta"></div>
+          <p class="hint">要切换或修改模型：在下方模型配置里点「置顶」或「编辑」即可。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>模型配置档案</h2>
+            <button id="btn-new-profile" class="btn" type="button">新建配置</button>
+          </div>
+          <form id="profile-form" class="profile-form hidden" autocomplete="off">
+            <div class="form-grid">
+              <label class="field"><span>配置名称</span><input id="pf-name" type="text" placeholder="例如：DeepSeek 主力" required></label>
+              <label class="field"><span>服务商</span><select id="pf-vendor"></select></label>
+              <label class="field"><span>模型</span><input id="pf-model" type="text" list="pf-model-list" placeholder="deepseek-chat" required><datalist id="pf-model-list"></datalist></label>
+              <label class="field"><span>API Key</span><input id="pf-api-key" type="password" placeholder="请输入 API Key" autocomplete="new-password"></label>
+              <label class="field"><span>思考模式</span>
+                <select id="pf-thinking">
+                  <option value="">默认（跟随模型）</option>
+                  <option value="off">快速模式（关闭思考，响应更快）</option>
+                  <option value="on">思考模式（开启推理，回答更稳）</option>
+                </select>
+              </label>
+              <label class="field"><span>Token 总量限额（0 = 不限，用完自动切下一个模型）</span><input id="pf-token-limit" type="number" min="0" step="1000" placeholder="选择服务商后自动填入参考免费额度"></label>
+            </div>
+            <p id="pf-quota-hint" class="hint"></p>
+            <p id="pf-vendor-hint" class="hint"></p>
+            <details id="pf-advanced" class="advanced-box">
+              <summary>高级配置（一般不用改）</summary>
+              <div class="form-grid">
+                <label class="field"><span>API Base（可选）</span><input id="pf-api-base" type="text" placeholder="留空使用服务商默认地址"></label>
+                <label class="field"><span>API Format（可选）</span><input id="pf-api-format" type="text" placeholder="chat"></label>
+                <label class="field"><span>代理（可选）</span><input id="pf-proxy" type="text" placeholder="http://127.0.0.1:7890"></label>
+              </div>
+              <label class="field"><span>扩展参数 gpt_options（JSON，可选）</span><textarea id="pf-gpt-options" rows="2" placeholder='{"temperature": 0.7}'></textarea></label>
+            </details>
+            <div class="btn-row">
+              <button id="btn-save-profile" class="btn primary" type="submit">保存配置</button>
+              <button id="btn-test-profile" class="btn" type="button">测试连接</button>
+              <button id="btn-cancel-profile" class="btn ghost" type="button">取消</button>
+            </div>
+            <div id="profile-test-result" class="answer-box hidden"></div>
+          </form>
+          <div id="providers-list" class="provider-list"></div>
+        </div>
+      </section>
+
+      <section id="tab-chat" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>接管控制</h2></div>
+            <p class="muted small">暂停后仍会继续轮询小米对话，但不会接管或调用模型。重启/手动配置切换不受影响。</p>
+            <div class="btn-row">
+              <button id="btn-pause-2" class="btn" type="button">暂停接管</button>
+              <button id="btn-resume-2" class="btn primary" type="button">恢复接管</button>
+            </div>
+            <dl class="kv">
+              <div><dt>接管状态</dt><dd id="chat-paused">-</dd></div>
+              <div><dt>持续对话中</dt><dd id="chat-inconv">-</dd></div>
+              <div><dt>最近轮询</dt><dd id="chat-poll">-</dd></div>
+              <div><dt>最近错误</dt><dd id="chat-last-error">-</dd></div>
+            </dl>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>会话上下文</h2><button id="btn-clear-session" class="btn danger-ghost small-btn" type="button">清空历史</button></div>
+            <div id="history-list" class="history-list muted small">暂无上下文</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>最近问答</h2><button id="btn-refresh-session" class="btn small-btn" type="button">刷新</button></div>
+          <div id="recent-list" class="qa-list muted">暂无问答记录</div>
+        </div>
+      </section>
+
+      <section id="tab-wake" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么用：</strong>在「唤醒词」里写你想让小爱交给大模型回答的开头词（每行一个，比如 帮我）；下面这些口令、提示词都有默认值，新手不用改，直接点保存即可。<br>
+          <strong>连续对话：</strong>先说「开始持续对话」（「开启连续对话」也能识别）进入连续对话，说「结束持续对话」退出。<br>
+          如果每答完一轮小爱不继续收音：请在小爱音箱 App 里打开原生的「连续对话」开关（首页 → 更多 → 对话体验 → 唤醒与对话 → 连续对话），或直接对小爱说「打开连续对话」。小米会限制程序自动唤醒（client withdraw 限流），打开原生连续对话后就能每轮自动续听。
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>唤醒词与对话口令</h2><span class="muted small">每行一个；各项之间不能重复</span></div>
+          <form id="wake-form">
+            <div class="form-grid">
+              <label class="field"><span>唤醒词（每行一个）</span><textarea id="wk-keyword" rows="3" placeholder="帮我&#10;请"></textarea></label>
+              <label class="field"><span>更改提示词口令（每行一个）</span><textarea id="wk-change" rows="3" placeholder="更改提示词"></textarea></label>
+              <label class="field"><span>开始持续对话口令</span><input id="wk-start" type="text"></label>
+              <label class="field"><span>结束持续对话口令</span><input id="wk-end" type="text"></label>
+            </div>
+            <label class="field"><span>系统提示词</span><textarea id="wk-prompt" rows="4"></textarea></label>
+            <div class="form-grid">
+              <label class="check"><input id="wk-mute" type="checkbox"><span>静音小爱（回复时让小爱停止原回答）</span></label>
+              <label class="check"><input id="wk-stream" type="checkbox"><span>流式返回模型输出</span></label>
+              <label class="field"><span>日志详细程度 verbose</span>
+                <select id="wk-verbose">
+                  <option value="0">0 - 默认</option>
+                  <option value="1">1 - 详细</option>
+                  <option value="2">2 - 更详细</option>
+                  <option value="3">3 - 调试</option>
+                </select>
+              </label>
+            </div>
+            <div class="btn-row"><button id="btn-save-wake" class="btn primary" type="submit">保存唤醒配置</button></div>
+          </form>
+        </div>
+      </section>
+
+      <section id="tab-tts" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么选：</strong>不想折腾就选「小爱自带语音」，点保存即可；想要更好听的声音选「自定义 TTS」，再挑服务商、粘贴对应的密钥（不知道填什么就看选中服务商下面的提示）。需要改高级参数再展开「高级配置」。
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>语音播报方式</h2><span class="muted small">保存后立即生效</span></div>
+            <div class="choice-row" id="tts-mode-row">
+              <label class="choice-card">
+                <input type="radio" name="tts-mode" value="mi">
+                <div>
+                  <div class="choice-title">小爱自带语音</div>
+                  <div class="muted small">推荐，零配置。直接把回复文字交给小爱音箱朗读。</div>
+                </div>
+              </label>
+              <label class="choice-card">
+                <input type="radio" name="tts-mode" value="custom">
+                <div>
+                  <div class="choice-title">自定义 TTS</div>
+                  <div class="muted small">声音更自然，需要选择服务商并填写密钥（如火山引擎、OpenAI、Edge 等）。</div>
+                </div>
+              </label>
+            </div>
+            <div id="tts-custom-box" class="hidden">
+              <label class="field"><span>TTS 服务商</span><select id="tts-provider"></select></label>
+              <div id="tts-simple-fields" class="form-grid"></div>
+              <p id="tts-provider-hint" class="hint"></p>
+              <details id="tts-advanced" class="advanced-box">
+                <summary>高级配置（一般不用改）</summary>
+                <label class="field"><span>实际引擎标识 tts</span><select id="tts-engine"></select></label>
+                <label class="field"><span>扩展参数 tts_options（JSON 对象）</span><textarea id="tts-options" rows="5" placeholder='{"voice": "zh-CN-XiaoxiaoNeural"}'></textarea></label>
+                <p class="hint">上面简单填写的内容会自动合并进 tts_options 并覆盖同名项；密钥类字段保存后回显为 ****xxxx。</p>
+              </details>
+            </div>
+            <div class="btn-row"><button id="btn-save-tts" class="btn primary" type="button">保存 TTS 设置</button></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>试听播报</h2></div>
+            <label class="field"><span>发送到小爱音箱的文本</span><textarea id="say-text" rows="3" placeholder="例如：你好，我是小爱，现在由大模型接管"></textarea></label>
+            <div class="btn-row"><button id="btn-say" class="btn" type="button">立即播报</button></div>
+            <p class="muted small">播报依赖小米设备已登录并完成初始化；修改 TTS 后建议先在这里试听一次。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-system" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么用（3 步）：</strong>① 点「扫码登录」，用手机小米 App（我的 → 右上角扫一扫）扫描二维码并在手机上确认 ② 页面会自动识别你的小爱音箱型号和 DID ③ 之后登录凭证自动续期，不用再管。要换账号或停用，点「退出登录」。<br>
+          密码登录（账号 / 密码 / Cookie）容易触发验证码和两步验证，已收进「高级」，一般不用管。
+        </div>
+        <div class="card" id="mi-login-card">
+          <div class="card-head">
+            <h2>小米账号</h2>
+            <span id="mi-login-badge" class="badge muted-badge">未登录</span>
+          </div>
+          <p class="muted small">推荐用手机小米 App 扫码登录：不用输密码，也不用处理图形验证码和两步验证。登录凭证会加密保存，并在后台自动续期。</p>
+          <div class="mi-login-grid">
+            <div id="mi-qr-box" class="mi-qr-box hidden">
+              <img id="mi-qr-img" alt="小米账号登录二维码" width="190" height="190">
+              <div id="mi-qr-status" class="small"></div>
+              <div id="mi-qr-tips" class="muted small"></div>
+            </div>
+            <div>
+              <div class="btn-row">
+                <button id="btn-mi-qr" class="btn primary" type="button">扫码登录</button>
+                <button id="btn-mi-refresh" class="btn hidden" type="button">立即续期</button>
+                <button id="btn-mi-logout" class="btn danger-ghost hidden" type="button">退出登录</button>
+                <button id="btn-mi-cancel" class="btn ghost hidden" type="button">取消扫码</button>
+              </div>
+              <dl class="kv">
+                <div><dt>登录状态</dt><dd id="mi-login-state">-</dd></div>
+                <div><dt>自动续期</dt><dd id="mi-refresh-info">-</dd></div>
+                <div><dt>上次续期 / 登录</dt><dd id="mi-refresh-at">-</dd></div>
+              </dl>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>设备</h2><span class="muted small">配置变化会自动保存并重连</span></div>
+            <dl class="kv hidden" id="device-summary">
+              <div><dt>设备型号</dt><dd id="dev-sum-model">-</dd></div>
+              <div><dt>设备 DID</dt><dd id="dev-sum-did">-</dd></div>
+              <div><dt>小米账号</dt><dd id="dev-sum-account">-</dd></div>
+              <div><dt>密码</dt><dd>******</dd></div>
+            </dl>
+            <div id="device-form-wrap">
+              <p class="muted small">扫码登录成功后，你的小爱音箱型号和 DID 会自动识别并显示在这里，无需手动填写。</p>
+              <form id="device-form" autocomplete="off">
+                <div class="form-grid">
+                  <label class="field"><span>设备型号 hardware</span><select id="sys-hardware"></select></label>
+                  <label class="field"><span>设备 DID（mi_did）</span><input id="sys-did" type="text"></label>
+                </div>
+                <details id="device-advanced" class="advanced-box">
+                  <summary>高级：账号密码 / Cookie 登录（不推荐）</summary>
+                  <p class="hint">仅在扫码不可用时使用。密码登录经常会被小米要求图形验证码或两步验证，导致无法在网页里完成。</p>
+                  <div class="form-grid">
+                    <label class="field"><span>小米账号</span><input id="sys-account" type="text" placeholder="手机号 / 小米 ID"></label>
+                    <label class="field"><span>密码</span><input id="sys-password" type="password" placeholder="留空表示保持不变" autocomplete="new-password"></label>
+                  </div>
+                  <label class="field"><span>Cookie（可选）</span><textarea id="sys-cookie" rows="2" placeholder="留空表示保持不变"></textarea></label>
+                </details>
+                <div class="btn-row"><button id="btn-save-device" class="btn primary" type="submit">保存设备设置</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Web 服务</h2><span class="muted small">修改监听地址/端口需重启</span></div>
+            <form id="web-form">
+              <label class="check"><input id="web-enabled" type="checkbox"><span>启用 Web 管理服务</span></label>
+              <div class="form-grid">
+                <label class="field"><span>监听地址</span><input id="web-host" type="text" placeholder="127.0.0.1"></label>
+                <label class="field"><span>端口</span><input id="web-port" type="number" min="1" max="65535"></label>
+              </div>
+              <div class="btn-row"><button id="btn-save-web" class="btn primary" type="submit">保存 Web 设置</button></div>
+            </form>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>修改管理员密码</h2></div>
+            <form id="password-form" autocomplete="off">
+              <label class="field"><span>原密码 / 临时密码</span><input id="pw-old" type="password" autocomplete="current-password" placeholder="当前使用的密码"></label>
+              <div class="form-grid">
+                <label class="field"><span>新密码（至少 8 位）</span><input id="pw-new" type="password" autocomplete="new-password"></label>
+                <label class="field"><span>确认新密码</span><input id="pw-confirm" type="password" autocomplete="new-password"></label>
+              </div>
+              <div class="btn-row"><button id="btn-change-pw" class="btn primary" type="submit">修改密码</button></div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>备份与恢复</h2></div>
+            <div class="btn-row">
+              <button id="btn-export" class="btn" type="button">导出脱敏配置</button>
+              <button id="btn-restore" class="btn danger-ghost" type="button">恢复上次备份</button>
+            </div>
+            <p class="muted small">导出内容不包含任何 API Key、密码、Cookie 或 Token。恢复备份会校验 secrets 备份的密文并重建模型/TTS 客户端。</p>
+            <label class="field"><span>导入配置（JSON）</span><textarea id="import-json" rows="4" placeholder="粘贴导出的配置 JSON"></textarea></label>
+            <div class="btn-row"><button id="btn-import" class="btn" type="button">导入并应用</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>实时日志</h2>
+            <div class="btn-row tight">
+              <span id="sse-state" class="badge muted-badge">未连接</span>
+              <button id="btn-clear-logs" class="btn ghost small-btn" type="button">清空显示</button>
+            </div>
+          </div>
+          <div id="log-box" class="log-box"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

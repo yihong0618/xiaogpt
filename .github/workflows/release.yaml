@@ -43,7 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: release-pypi
     # run unless event type is pull_request
-    if: github.event_name != 'pull_request'
+    # fork 上不再推上游 Docker Hub 命名空间，镜像改由 docker-ghcr.yaml 构建到 GHCR
+    if: github.repository == 'yihong0618/xiaogpt' && github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
       - name: Set up QEMU

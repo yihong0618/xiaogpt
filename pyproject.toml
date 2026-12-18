@@ -19,6 +19,7 @@ dependencies = [
     "rich>=15.0.0",
     "tetos>=0.4.3",
     "pyyaml>=6.0.3",
+    "cryptography>=42.0.0",
     "lingua-language-detector>=2.2.0",
 ]
 license = {text = "MIT"}

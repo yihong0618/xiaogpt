@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 from miservice import MiAccount
 from yarl import URL
 from xiaogpt.config import Config
+from xiaogpt.security import SecretCipher, is_encrypted
 from xiaogpt.tts.base import TTS
 from xiaogpt.xiaogpt import MiGPT
 
@@ -18,6 +19,7 @@ from xiaogpt.xiaogpt import MiGPT
 class MiServiceMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.cipher = SecretCipher(Path(self.temp.name) / "test.key")
         self.bot = MiGPT(
             Config(
                 account="test",
@@ -26,7 +28,8 @@ class MiServiceMigrationTests(unittest.IsolatedAsyncioTestCase):
                 hardware="S12A",
                 mi_did="123",
                 mute_xiaoai=True,
-            )
+            ),
+            cipher=self.cipher,
         )
         self.bot.mi_token_home = Path(self.temp.name) / ".mi.token"
 
@@ -159,7 +162,9 @@ class MiServiceMigrationTests(unittest.IsolatedAsyncioTestCase):
                 if case != "missing":
                     # relogin keeps the persisted device instead of a random one
                     self.assertTrue(all(d == "test-device" for d, _ in logins))
-                persisted = json.loads(self.bot.mi_token_home.read_text())
+                stored = self.bot.mi_token_home.read_text()
+                self.assertTrue(is_encrypted(stored))
+                persisted = json.loads(self.cipher.decrypt(stored))
                 self.assertEqual(persisted["micoapi"][1], service_tokens[-1])
                 self.assertEqual(
                     self.bot.get_cookie().get("serviceToken"), service_tokens[-1]
