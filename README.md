@@ -128,11 +128,16 @@ gpt_options:
 
 xiaogpt 启动时会同时启动一个同进程的 Web 管理中心（原生零构建前端，无外部 CDN 依赖），默认只监听本机 `http://127.0.0.1:9528/`，可用于：
 
-- 管理模型 API 与多个模型配置档案（新建、编辑、测试连接、一键切换，热生效）
+- 管理模型 API 与多个模型配置档案（「当前模型」自动展示正在使用的模型；点「新建配置」新增模型档案，保存后可手动「置顶并切换」，其他模型顺序自动下移；支持测试连接、热生效）
+- 模型「思考模式」一键切换：默认（跟随模型）/ 快速模式（关闭思考，响应更快）/ 思考模式（开启推理）；也支持在配置中设置 `thinking: on|off`
 - 暂停/恢复对话接管、重载配置、手动试问、清空会话上下文、查看最近问答
 - 自定义唤醒词、提示词、持续对话口令、流式/静音与日志级别
-- 切换 TTS 引擎与参数、试听播报、重连小米账号、获取设备列表
+- TTS 设置已简化：小白用户直接选「小爱自带语音」（`mi` 引擎）或「自定义 TTS」，并保留「高级配置」入口；支持「小米 MiMo TTS（自定义音色/风格）」独立于 `mi` 引擎
+- 小米账号扫码登录、Token 自动续期与退出登录；登录后自动带出设备型号与 DID，不再需要手选
+- Token 用量统计与限额：总览页展示各模型今日/本周/本月/累计用量；可设置每日/每周/每月/总量限额，达到上限自动暂停接管，跨周期自动恢复，也可手动恢复；每个模型档案可填「Token 总量限额」，当前模型用完自动按列表顺序切到下一个还有额度的模型
+- 重连小米账号、获取设备列表、试听播报
 - 修改 Web 监听地址/端口、管理员密码、导出脱敏配置、恢复备份、实时日志（SSE）
+- 各配置页均内置操作帮助，默认只露出常用项，高级参数收在「高级配置」里
 
 ### 管理员密码
 
@@ -182,13 +187,18 @@ xiaogpt --config xiao_config.yaml --set-web-password
 | use_command           | 使用 MI command 与小爱交互                                              | `false`                                          |
 | verbose               | 打印详细日志                                                            | `0`                                              |
 | proxy                 | HTTP 代理地址，如 `http://localhost:8080`                               |                                                  |
-| tts                   | TTS 类型：`mi`、`edge`、`openai`、`azure`、`volc`、`baidu`、`google`、`minimax`、`fish` | `mi`                             |
-| tts_options           | TTS 参数字典，参考 [tetos](https://github.com/frostming/tetos) 获取可用参数 | `{}`                                         |
+| thinking              | 思考模式：空（跟随模型）、`off`（快速模式，关闭思考）、`on`（开启思考） | 空                                               |
+| tts                   | TTS 类型：`mi`（小爱自带）、`mimo`（小米 MiMo TTS）、`edge`、`openai`、`azure`、`volc`、`baidu`、`google`、`minimax`、`fish` | `mi`                             |
+| tts_options           | TTS 参数字典；`mimo` 支持 `api_key`、`model`、`voice`、`style`、`api_base`；其他引擎参考 [tetos](https://github.com/frostming/tetos) | `{}`                                         |
+| token_limit_daily     | 每日 Token 限额（0 = 不限），达到后自动停止接管，次日自动恢复           | `0`                                              |
+| token_limit_weekly    | 每周 Token 限额（0 = 不限），达到后自动停止接管，下周一自动恢复         | `0`                                              |
+| token_limit_monthly   | 每月 Token 限额（0 = 不限），达到后自动停止接管，下月 1 日自动恢复      | `0`                                              |
+| token_limit_total     | 总量 Token 限额（0 = 不限），达到后自动停止接管，可手动恢复             | `0`                                              |
 | volc_access_key       | 火山引擎 TTS 的 access key，请在[这里](https://console.volcengine.com/iam/keymanage/)获取 |                                |
 | volc_secret_key       | 火山引擎 TTS 的 secret key                                              |                                                  |
 | web                   | Web 管理中心设置：`enabled`、`host`（默认 `127.0.0.1`）、`port`（默认 `9528`）、`password_hash` | 见 `xiao_config.yaml.example`                    |
-| providers             | 模型配置档案列表，通常由 Web 管理中心维护                               | `[]`                                             |
-| active_provider       | 当前启用的模型配置档案 id                                               | 空                                               |
+| providers             | 模型配置档案列表（每项含 `id`、`name`、`model`、`api_key`、`api_base`、`api_format`、`gpt_options`、`thinking`、`proxy`、`token_limit`），通常由 Web 管理中心维护 | `[]`                                             |
+| active_provider       | 当前启用的模型配置档案 id（Web 中「置顶并切换」会把它设为当前模型）     | 空                                               |
 
 ## 注意
 
@@ -312,6 +322,21 @@ tts_options:
   api_key: xxxxx
   voice: xxxxx
 ```
+
+#### 小米 MiMo TTS（自定义音色/风格）
+
+`mi` 引擎（小爱自带朗读）和「小米 MiMo TTS」是两项独立能力：前者直接让音箱朗读，后者调用小米 MiMo 语音大模型（`mimo-v2.5-tts` / `mimo-v2.5-tts-voicedesign` / `mimo-v2.5-tts-voiceclone`）合成音频后交给小爱播放，因此可以自定义音色与风格。需要先在 [MiMo 开放平台](https://mimo.mi.com/platform) 获取 API Key：
+
+```yaml
+tts: mimo
+tts_options:
+  api_key: <your-mimo-api-key>
+  model: mimo-v2.5-tts        # 可选，默认 mimo-v2.5-tts
+  voice: mimo_default         # 可选，支持 mimo_default / 冰糖 / 茉莉 / 苏打 / 白桦 / Mia / Chloe / Milo / Dean
+  style: 温柔知性的女声，语速稍慢  # 可选，自然语言风格描述；voicedesign 模型必填
+```
+
+注意：MiMo TTS 同样会启动本地 HTTP 服务供小爱拉取音频，容器使用时要按下方说明映射 `9527` 端口并设置 `XIAOGPT_HOSTNAME`。
 
 #### 在容器中使用 edge-tts/azure-tts/openai-tts/volc/google/baidu/fish
 
