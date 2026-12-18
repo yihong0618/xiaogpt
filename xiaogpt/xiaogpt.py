@@ -227,13 +227,41 @@ class MiGPT:
         async with ClientSession() as session:
             session._cookie_jar = self.cookie_jar
             log_polling = int(self.config.verbose) > 1
+            # Skip historical records that existed before this process started;
+            # otherwise a restart replays the previous question minutes later.
+            try:
+                timeout = ClientTimeout(total=10)
+                prime = await session.get(
+                    LATEST_ASK_API.format(
+                        hardware=self.config.hardware,
+                        timestamp=str(int(time.time() * 1000)),
+                    ),
+                    timeout=timeout,
+                )
+                prime_data = await prime.json()
+                if d := prime_data.get("data"):
+                    records = json.loads(d).get("records") or []
+                    if records and records[0].get("time"):
+                        self.last_timestamp = max(
+                            self.last_timestamp, int(records[0]["time"])
+                        )
+            except Exception as exc:  # noqa: BLE001 - priming is best effort
+                self.log.debug("Could not prime last timestamp: %s", exc)
             while True:
                 self.last_poll_at = time.time()
                 if log_polling:
                     self.log.debug(
                         "Listening new message, timestamp: %s", self.last_timestamp
                     )
-                new_record = await self.get_latest_ask_from_xiaoai(session)
+                try:
+                    new_record = await self.get_latest_ask_from_xiaoai(session)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - keep polling alive
+                    self.last_error = f"poll failed: {exc}"
+                    self.log.warning("Polling xiaoai failed: %s", exc)
+                    new_record = None
+                    await asyncio.sleep(2)
                 start = time.perf_counter()
                 if log_polling:
                     self.log.debug(
@@ -682,18 +710,56 @@ class MiGPT:
         return (playing_info or {}).get("status") == 1
 
     async def stop_if_xiaoai_is_playing(self):
-        is_playing = await self.get_if_xiaoai_is_playing()
-        if is_playing:
-            self.log.debug("Muting xiaoai")
-            # stop it
-            await self.mina_service.player_pause(self.device_id)
+        try:
+            is_playing = await self.get_if_xiaoai_is_playing()
+            if is_playing:
+                self.log.debug("Muting xiaoai")
+                # stop it
+                await self.mina_service.player_pause(self.device_id)
+        except Exception as exc:  # noqa: BLE001 - muting is best effort
+            self.log.warning("Could not mute xiaoai: %s", exc)
 
     async def wakeup_xiaoai(self):
-        return await miio_command(
-            self.miio_service,
-            self.config.mi_did,
-            f"{self.config.wakeup_command} {WAKEUP_KEYWORD} 0",
-        )
+        try:
+            return await miio_command(
+                self.miio_service,
+                self.config.mi_did,
+                f"{self.config.wakeup_command} {WAKEUP_KEYWORD} 0",
+            )
+        except Exception as exc:  # noqa: BLE001 - throttling must not restart xiaogpt
+            self.log.warning("Could not wake up xiaoai for next round: %s", exc)
+            return None
+
+    def _conversation_command(self, query: str) -> Optional[str]:
+        """Recognise start/end commands, including common spoken variants."""
+        normalized = re.sub(r"[\s，。！？,.!?~～]+", "", query or "").lower()
+        start_words = {
+            self.config.start_conversation,
+            "开始持续对话",
+            "开始连续对话",
+            "开启持续对话",
+            "开启连续对话",
+            "打开持续对话",
+            "打开连续对话",
+            "启动连续对话",
+            "进入连续对话",
+        }
+        end_words = {
+            self.config.end_conversation,
+            "结束持续对话",
+            "结束连续对话",
+            "退出持续对话",
+            "退出连续对话",
+            "关闭持续对话",
+            "关闭连续对话",
+        }
+        start_words = {re.sub(r"\s+", "", w).lower() for w in start_words if w}
+        end_words = {re.sub(r"\s+", "", w).lower() for w in end_words if w}
+        if normalized in start_words:
+            return "start"
+        if normalized in end_words:
+            return "end"
+        return None
 
     async def run_forever(self):
         await self.init_all_data()
@@ -711,7 +777,8 @@ class MiGPT:
             if self.paused:
                 self.log.debug("Takeover paused; ignoring query: %s", query)
                 continue
-            if query == self.config.start_conversation:
+            command = self._conversation_command(query)
+            if command == "start":
                 if not self.in_conversation:
                     print("开始对话")
                     self.in_conversation = True
@@ -719,7 +786,7 @@ class MiGPT:
                     await self.wakeup_xiaoai()
                 await self.stop_if_xiaoai_is_playing()
                 continue
-            elif query == self.config.end_conversation:
+            elif command == "end":
                 if self.in_conversation:
                     print("结束对话")
                     self.in_conversation = False
@@ -747,7 +814,10 @@ class MiGPT:
             else:
                 # waiting for xiaoai speaker done
                 await asyncio.sleep(8)
-            await self.do_tts(f"正在问{self.chatbot.name}请耐心等待")
+            # Fast mode: skip the "thinking..." prompt to cut latency; only
+            # announce when reasoning mode may take a while.
+            if getattr(self.config, "thinking", "") == "on":
+                await self.do_tts(f"正在问{self.chatbot.name}请耐心等待")
             try:
                 print(
                     "以下是小爱的回答：",
