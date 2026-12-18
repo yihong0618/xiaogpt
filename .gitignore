@@ -149,3 +149,5 @@ secrets.yaml
 *.secret-key
 *.yaml.bak
 *.yml.bak
+# deploy scripts are tracked explicitly
+!deploy/install.sh
