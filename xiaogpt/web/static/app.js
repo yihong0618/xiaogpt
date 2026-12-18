@@ -429,7 +429,103 @@
     $('chat-poll').textContent = fmtTime(s.last_poll_at);
     $('chat-last-error').textContent = s.last_error || '无';
 
+    renderUsage();
     renderMiLogin();
+  }
+
+  /* ---------------------------------------------------------- usage quota */
+
+  function fmtTokens(n) {
+    return Number(n || 0).toLocaleString('zh-CN');
+  }
+
+  function renderUsage() {
+    var s = state.status || {};
+    var u = s.usage;
+    if (!u) return;
+    var badge = $('usage-badge');
+    var pausedForQuota = !!u.paused_for_quota;
+    if (u.blocked && pausedForQuota) {
+      badge.textContent = '已达限额，已停止接管';
+      badge.className = 'badge paused';
+    } else if (u.blocked && u.override) {
+      badge.textContent = '手动恢复中（已超限）';
+      badge.className = 'badge paused';
+    } else if (u.blocked) {
+      badge.textContent = '已达限额';
+      badge.className = 'badge paused';
+    } else {
+      badge.textContent = '正常';
+      badge.className = 'badge';
+    }
+    $('usage-model').textContent = u.model || '-';
+    var scopes = [['每日', 'daily'], ['每周', 'weekly'], ['每月', 'monthly'], ['总量', 'total']];
+    $('usage-current').innerHTML = scopes.map(function (pair) {
+      var used = (u.used && u.used[pair[1]]) || 0;
+      var limit = (u.limits && u.limits[pair[1]]) || 0;
+      var suffix = limit > 0
+        ? (' / ' + fmtTokens(limit) + '（' + Math.min(100, Math.round(used / limit * 100)) + '%）')
+        : ' / 不限';
+      return '<div><strong>' + pair[0] + '：</strong>' + fmtTokens(used) + suffix + '</div>';
+    }).join('');
+    var resets = u.resets || {};
+    var resetText = '周期重置：每日 ' + (resets.daily || '-') + '，每周 ' + (resets.weekly || '-') + '，每月 ' + (resets.monthly || '-') + '（按本机时间）';
+    if (u.reason) resetText += '。当前触发：' + u.reason;
+    if (u.override) resetText += '。已手动恢复，本周期内不再自动拦截';
+    $('usage-reset').textContent = resetText;
+    $('btn-usage-resume').classList.toggle('hidden', !(u.blocked || pausedForQuota));
+    if (!isEditing($('usage-form'))) {
+      var limits = u.limits || {};
+      $('ul-daily').value = limits.daily || 0;
+      $('ul-weekly').value = limits.weekly || 0;
+      $('ul-monthly').value = limits.monthly || 0;
+      $('ul-total').value = limits.total || 0;
+    }
+    var models = u.models || [];
+    $('usage-models').textContent = models.length > 1
+      ? ('各模型今日 / 累计：' + models.map(function (m) {
+          return m.model + ' 今日 ' + fmtTokens(m.daily) + '，累计 ' + fmtTokens(m.total);
+        }).join('；'))
+      : '';
+  }
+
+  async function onSaveUsageLimits(event) {
+    event.preventDefault();
+    var button = $('btn-save-usage-limits');
+    function readNum(id) {
+      var value = parseInt($(id).value, 10);
+      return isNaN(value) || value < 0 ? 0 : value;
+    }
+    var payload = {
+      token_limit_daily: readNum('ul-daily'),
+      token_limit_weekly: readNum('ul-weekly'),
+      token_limit_monthly: readNum('ul-monthly'),
+      token_limit_total: readNum('ul-total')
+    };
+    setBusy(button, true);
+    try {
+      await api('/api/config', { method: 'PATCH', body: payload });
+      toast('Token 限额已保存');
+      await refreshConfigAndStatus();
+    } catch (err) {
+      if (!err.handled) toast(err.message, 'err');
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function onUsageResume() {
+    var button = $('btn-usage-resume');
+    setBusy(button, true);
+    try {
+      await api('/api/runtime/resume', { method: 'POST', body: {} });
+      toast('已手动恢复接管（本周期内继续使用）');
+      await refreshStatus();
+    } catch (err) {
+      if (!err.handled) toast(err.message, 'err');
+    } finally {
+      setBusy(button, false);
+    }
   }
 
   function renderQaInto(container, items, emptyText) {
@@ -819,10 +915,12 @@
         '<div class="provider-head">' +
           '<span class="provider-name">' + esc(p.name) + '</span>' +
           (active ? '<span class="badge active-badge">当前使用</span>' : '') +
+          (p.exhausted ? '<span class="badge paused">额度已用完</span>' : '') +
           '<span class="muted small">' + esc(VENDORS[vendorKey].label) + ' · ' + esc(p.model) + '</span>' +
         '</div>' +
         '<div class="provider-meta">' +
           '<div><strong>思考模式：</strong>' + esc(thinkingLabel) + '</div>' +
+          '<div><strong>Token 用量：</strong>' + fmtTokens(p.usage_total || 0) + ((p.token_limit || 0) > 0 ? (' / ' + fmtTokens(p.token_limit) + '（用完自动切下一个）') : ' / 不限') + '</div>' +
           '<div><strong>API Key：</strong>' + esc(p.api_key || '未设置') + '</div>' +
           '<div><strong>API Base：</strong>' + esc(p.api_base || '默认') + '</div>' +
           '<div><strong>API Format：</strong>' + esc(p.api_format || '默认') + '</div>' +
@@ -850,6 +948,7 @@
     $('pf-api-key').value = '';
     $('pf-api-key').placeholder = '请输入 API Key';
     $('pf-thinking').value = '';
+    $('pf-token-limit').value = 0;
     fillModelFields('pf', '', '', '', '', {});
     $('pf-advanced').open = false;
     $('btn-save-profile').textContent = '保存配置';
@@ -867,6 +966,7 @@
       $('pf-api-key').placeholder = profile.api_key ? ('已保存：' + profile.api_key + '，留空保持原密钥') : '未设置 API Key，可留空';
       fillModelFields('pf', profile.model || '', profile.api_base || '', profile.api_format || '', profile.proxy || '', profile.gpt_options || {});
       $('pf-thinking').value = THINKING_LABELS[profile.thinking || ''] !== undefined ? (profile.thinking || '') : '';
+      $('pf-token-limit').value = profile.token_limit || 0;
       if (detectVendor(profile.model, profile.api_base) === 'custom') $('pf-advanced').open = true;
       $('btn-save-profile').textContent = '保存修改';
     } else {
@@ -887,6 +987,12 @@
     }
     var payload = collectModelPayload('pf');
     payload.name = name || '未命名配置';
+    if (!forTest) {
+      var limitText = ($('pf-token-limit').value || '').trim();
+      var limit = limitText === '' ? 0 : parseInt(limitText, 10);
+      if (isNaN(limit) || limit < 0) throw new Error('Token 总量限额必须是非负整数');
+      payload.token_limit = limit;
+    }
     var apiKey = $('pf-api-key').value.trim();
     if (apiKey) {
       payload.api_key = apiKey;
@@ -1716,7 +1822,7 @@
       handleQrState(data);
       return;
     }
-    if (type === 'token_refreshed' || type === 'token_refresh') {
+    if (type === 'token_refreshed' || type === 'token_refresh' || type === 'usage' || type === 'quota') {
       refreshStatus();
       return;
     }
@@ -1805,6 +1911,8 @@
     $('btn-mi-cancel').addEventListener('click', onMiQrCancel);
     $('btn-mi-refresh').addEventListener('click', onMiRefresh);
     $('btn-mi-logout').addEventListener('click', onMiLogout);
+    $('usage-form').addEventListener('submit', onSaveUsageLimits);
+    $('btn-usage-resume').addEventListener('click', onUsageResume);
     $('btn-clear-session').addEventListener('click', onClearSession);
 
     $('device-form').addEventListener('submit', onSaveDevice);

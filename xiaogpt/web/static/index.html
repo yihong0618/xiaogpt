@@ -98,11 +98,34 @@
           <div class="card-head"><h2>最近一轮问答</h2></div>
           <div id="ov-lastqa" class="qa-empty muted">暂无问答记录</div>
         </div>
+
+        <div class="card" id="usage-card">
+          <div class="card-head">
+            <h2>Token 用量与限额</h2>
+            <span id="usage-badge" class="badge muted-badge">未统计</span>
+          </div>
+          <p class="muted small">统计当前模型（<span id="usage-model">-</span>）的 tokens 消耗。限额填 <strong>0</strong> 表示不限制；达到任一限额会自动停止接管，跨日/周/月自动恢复，也可以点“手动恢复接管”在本周期内继续使用。想按模型轮流使用：在下方「模型配置档案」里建多个模型并填各自的 Token 总量限额，当前模型用完会自动按列表顺序切到下一个。</p>
+          <div id="usage-current" class="provider-meta"></div>
+          <form id="usage-form" autocomplete="off">
+            <div class="form-grid">
+              <label class="field"><span>每日限额（tokens）</span><input id="ul-daily" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+              <label class="field"><span>每周限额（tokens）</span><input id="ul-weekly" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+              <label class="field"><span>每月限额（tokens）</span><input id="ul-monthly" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+              <label class="field"><span>总量限额（tokens）</span><input id="ul-total" type="number" min="0" step="1000" placeholder="0 = 不限"></label>
+            </div>
+            <p class="hint" id="usage-reset"></p>
+            <div class="btn-row">
+              <button id="btn-save-usage-limits" class="btn primary" type="submit">保存限额</button>
+              <button id="btn-usage-resume" class="btn" type="button">手动恢复接管</button>
+            </div>
+          </form>
+          <div id="usage-models" class="muted small"></div>
+        </div>
       </section>
 
       <section id="tab-models" class="tab-panel">
         <div class="help-box">
-          <strong>怎么配（4 步）：</strong>① 服务商选你买的平台 ② 模型保持默认即可 ③ 粘贴 API Key ④ 点「保存并切换」，再点「测试连接」确认能用。<br>
+          <strong>怎么配（4 步）：</strong>① 服务商选你买的平台 ② 模型保持默认即可 ③ 粘贴 API Key ④ 点「保存并切换」，再点「测试连接」确认能用。下方「模型配置档案」可以添加多个模型并设置各自的 Token 总量：当前模型用完会自动按列表顺序切到下一个还有额度的模型，全部用完才停止接管。<br>
           <strong>思考模式怎么选：</strong>平时聊天选「快速模式」响应更快；复杂问题选「思考模式」回答更稳；不确定就选「默认」。其他参数都不用管，收在下面的「高级配置」里。
         </div>
         <div class="card">
@@ -160,6 +183,7 @@
                   <option value="on">思考模式（开启推理，回答更稳）</option>
                 </select>
               </label>
+              <label class="field"><span>Token 总量限额（0 = 不限，用完自动切下一个模型）</span><input id="pf-token-limit" type="number" min="0" step="1000" placeholder="例如 1000000"></label>
             </div>
             <p id="pf-vendor-hint" class="hint"></p>
             <details id="pf-advanced" class="advanced-box">

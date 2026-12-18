@@ -108,6 +108,12 @@ class Config:
     # "off" (fast, no thinking) or "on" (reasoning enabled).
     thinking: str = ""
     # Named model configurations managed by the Web UI.
+    # Token usage limits (0 means unlimited). Exceeding a limit pauses takeover
+    # automatically until the period resets or the user resumes manually.
+    token_limit_daily: int = 0
+    token_limit_weekly: int = 0
+    token_limit_monthly: int = 0
+    token_limit_total: int = 0
     providers: list[dict[str, Any]] = field(default_factory=list)
     active_provider: str = ""
     # Web management center settings (non-secret; password is stored hashed).
@@ -115,6 +121,22 @@ class Config:
 
     def __post_init__(self) -> None:
         self.thinking = normalize_thinking(self.thinking)
+        for field_name in (
+            "token_limit_daily",
+            "token_limit_weekly",
+            "token_limit_monthly",
+            "token_limit_total",
+        ):
+            raw_limit = getattr(self, field_name, 0)
+            if raw_limit in (None, ""):
+                raw_limit = 0
+            try:
+                value = int(raw_limit)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid {field_name}: {raw_limit!r}") from exc
+            if value < 0:
+                raise ValueError(f"{field_name} must be >= 0")
+            setattr(self, field_name, value)
         if self.proxy:
             validate_proxy(self.proxy)
         if "model" in self.gpt_options:

@@ -83,6 +83,17 @@ def apply_thinking_mode(
     return merged
 
 
+def _usage_dict(usage: Any) -> dict[str, int]:
+    if usage is None:
+        return {}
+    return {
+        "input_tokens": int(getattr(usage, "input_tokens", 0) or 0),
+        "output_tokens": int(getattr(usage, "output_tokens", 0) or 0),
+        "reasoning_tokens": int(getattr(usage, "reasoning_tokens", 0) or 0),
+        "cached_tokens": int(getattr(usage, "cached_tokens", 0) or 0),
+    }
+
+
 class Chatbot:
     """A chat bot backed by Republic, which talks to any supported LLM provider."""
 
@@ -95,6 +106,7 @@ class Chatbot:
             if config.proxy
             else None
         )
+        self.last_usage: dict[str, int] | None = None
         self.model = republic.get_model(
             config.model,
             api_key=config.api_key or None,
@@ -126,6 +138,7 @@ class Chatbot:
         options = self._chat_options(options)
         response = await self.model.chat(self._messages(query), **options)
         self._add_history(query, response.message)
+        self.last_usage = _usage_dict(response.token_usage)
         print(response.text)
         return response.text
 
@@ -144,6 +157,8 @@ class Chatbot:
                     yield sentence
             finally:
                 print()
+            if stream.response is not None:
+                self.last_usage = _usage_dict(stream.response.token_usage)
         self._add_history(query, stream.response.message)
 
     async def close(self) -> None:

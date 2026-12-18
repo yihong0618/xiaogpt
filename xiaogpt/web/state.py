@@ -63,7 +63,13 @@ MODEL_KEYS = {"model", "api_key", "api_base", "api_format", "proxy"}
 TTS_KEYS = {"tts", "tts_options", "volc_access_key", "volc_secret_key"}
 RECONNECT_KEYS = {"hardware", "mi_did", "account", "password", "cookie"}
 WEB_KEYS = {"host", "port", "enabled"}
-EDITABLE_KEYS = HOT_KEYS | MODEL_KEYS | TTS_KEYS | RECONNECT_KEYS
+TOKEN_KEYS = {
+    "token_limit_daily",
+    "token_limit_weekly",
+    "token_limit_monthly",
+    "token_limit_total",
+}
+EDITABLE_KEYS = HOT_KEYS | MODEL_KEYS | TTS_KEYS | RECONNECT_KEYS | TOKEN_KEYS
 
 PROFILE_KEYS = (
     "model",
@@ -337,6 +343,8 @@ class RuntimeState:
             "last_success_at": None,
             "last_error": None,
         }
+        self.quota_check_interval = 10.0
+        self._quota_watch_task: Optional[asyncio.Task] = None
         self._refresh_task: Optional[asyncio.Task] = None
         self._qr_login: Optional[MiQrLoginSession] = None
         self.qr_session_factory: Optional[Any] = None  # test hook
@@ -366,17 +374,33 @@ class RuntimeState:
     def _on_bot_event(self, event: str, data: dict) -> None:
         if event == "qa":
             self.events.publish("qa", data)
-        elif event == "error":
+            return
+        if event == "error":
             self.events.publish("error", data)
-        else:
-            self.events.publish(event, data)
+            return
+        self.events.publish(event, data)
+        if event == "usage":
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._rotate_exhausted_profile())
+            except RuntimeError:
+                pass
 
     async def start_background(self) -> None:
         """Start background jobs (periodic Xiaomi token renewal)."""
         if self._refresh_task is None or self._refresh_task.done():
             self._refresh_task = asyncio.create_task(self._refresh_loop())
+        if self._quota_watch_task is None or self._quota_watch_task.done():
+            self._quota_watch_task = asyncio.create_task(self._quota_watch_loop())
 
     async def stop_background(self) -> None:
+        watch, self._quota_watch_task = self._quota_watch_task, None
+        if watch is not None:
+            watch.cancel()
+            try:
+                await watch
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
         task, self._refresh_task = self._refresh_task, None
         if task is not None:
             task.cancel()
@@ -386,6 +410,122 @@ class RuntimeState:
                 pass
         if self._qr_login is not None:
             await self._qr_login.cancel()
+
+    async def _quota_watch_loop(self) -> None:
+        while True:
+            await asyncio.sleep(max(2.0, float(self.quota_check_interval)))
+            try:
+                await self._rotate_exhausted_profile()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - watchdog must survive
+                logger.debug("Quota watch iteration failed", exc_info=True)
+
+    async def _rotate_exhausted_profile(self) -> None:
+        """Switch to the next model profile when the active one hits its total limit."""
+        bot = self.miboy
+        cfg = self.config
+        providers = list(getattr(cfg, "providers", []) or [])
+        active_id = getattr(cfg, "active_provider", "") or ""
+        if not providers or not active_id:
+            return
+        if getattr(bot, "quota_override", False):
+            return
+        try:
+            active_idx = next(
+                i for i, p in enumerate(providers) if p.get("id") == active_id
+            )
+        except StopIteration:
+            return
+        active = providers[active_idx]
+        limit = int(active.get("token_limit") or 0)
+        if limit <= 0:
+            return
+        if self._model_usage_total(active.get("model", "")) < limit:
+            return
+        async with self._lock:
+            providers = list(getattr(cfg, "providers", []) or [])
+            try:
+                active_idx = next(
+                    i for i, p in enumerate(providers) if p.get("id") == active_id
+                )
+            except StopIteration:
+                return
+            active = providers[active_idx]
+            if self._model_usage_total(active.get("model", "")) < int(
+                active.get("token_limit") or 0
+            ):
+                return
+            candidate = None
+            for step in range(1, len(providers)):
+                item = providers[(active_idx + step) % len(providers)]
+                item_limit = int(item.get("token_limit") or 0)
+                if item_limit > 0 and (
+                    self._model_usage_total(item.get("model", "")) >= item_limit
+                ):
+                    continue
+                candidate = item
+                break
+            if candidate is None:
+                message = (
+                    "所有模型配置的 Token 总量额度都已用完，已停止接管；"
+                    "请提高某个配置的限额、新增配置，或在网页手动恢复接管"
+                )
+                if not (
+                    getattr(bot, "paused", False)
+                    and getattr(bot, "pause_reason", None) == "profile_quota"
+                ):
+                    bot.paused = True
+                    bot.pause_reason = "profile_quota"
+                    bot.last_error = message
+                    emit = getattr(bot, "_emit", None)
+                    if callable(emit):
+                        emit("pause", reason="profile_quota", message=message)
+                        try:
+                            emit("quota", **bot.usage_status())
+                        except Exception:
+                            pass
+                return
+            snapshot = self._snapshot()
+            old_provider = cfg.active_provider
+            for key in PROFILE_KEYS:
+                setattr(cfg, key, copy.deepcopy(candidate.get(key)))
+            cfg.active_provider = candidate["id"]
+            try:
+                await self.miboy.reload_chatbot()
+                self.store.save_config(cfg)
+            except Exception as exc:  # noqa: BLE001
+                self._restore(snapshot)
+                cfg.active_provider = old_provider
+                logger.warning("Auto model switch failed: %s", exc)
+                return
+            if hasattr(bot, "quota_override"):
+                bot.quota_override = False
+            if (
+                getattr(bot, "paused", False)
+                and getattr(bot, "pause_reason", None) == "profile_quota"
+            ):
+                bot.paused = False
+                bot.pause_reason = None
+                emit = getattr(bot, "_emit", None)
+                if callable(emit):
+                    emit("resume", reason="model_switch")
+            bot.last_error = (
+                f"当前模型额度已用完，已按顺序自动切换到：{candidate.get('name')}"
+            )
+            self.events.publish("providers", {})
+            self.events.publish(
+                "config",
+                {
+                    "modes": {"model": "swap"},
+                    "auto_switched": candidate.get("id"),
+                },
+            )
+            try:
+                if hasattr(bot, "usage_status"):
+                    self.events.publish("usage", **bot.usage_status())
+            except Exception:
+                pass
 
     async def _refresh_loop(self) -> None:
         interval = max(1, int(self.refresh_interval))
@@ -580,7 +720,21 @@ class RuntimeState:
             ("****" + key[-4:]) if len(key) > 4 else ("****" if key else "")
         )
         item["has_api_key"] = bool(key)
+        limit = int(item.get("token_limit") or 0)
+        usage = self._model_usage_total(item.get("model", ""))
+        item["token_limit"] = limit
+        item["usage_total"] = usage
+        item["exhausted"] = bool(limit > 0 and usage >= limit)
         return item
+
+    def _model_usage_total(self, model: str) -> int:
+        try:
+            usage = getattr(self.miboy, "usage", None)
+            if usage is None:
+                return 0
+            return int(usage.summary(model or "", {})["used"]["total"])
+        except Exception:
+            return 0
 
     def providers_public(self) -> dict:
         return {
@@ -599,6 +753,12 @@ class RuntimeState:
     # -- status ------------------------------------------------------------
     def status(self) -> dict:
         bot = self.miboy
+        refresh_quota = getattr(bot, "_refresh_quota_state", None)
+        if callable(refresh_quota):
+            try:
+                refresh_quota()
+            except Exception:
+                logger.debug("Could not refresh quota state", exc_info=True)
         cfg = self.config
         token_path = getattr(bot, "mi_token_home", None)
         token_exists = bool(token_path and token_path.is_file())
@@ -682,6 +842,12 @@ class RuntimeState:
             },
             "supported_tts": sorted(ALLOWED_TTS),
             "hardware_options": sorted(HARDWARE_COMMAND_DICT.keys()),
+            "usage": (
+                self.miboy.usage_status()
+                if hasattr(self.miboy, "usage_status")
+                else None
+            ),
+            "paused_reason": getattr(self.miboy, "pause_reason", None),
         }
 
     def recent_qa(self) -> list[dict]:
@@ -832,6 +998,8 @@ class RuntimeState:
                 elif key in RECONNECT_KEYS:
                     modes[key] = "reconnect"
                     reconnect_changed = True
+                elif key in TOKEN_KEYS:
+                    modes[key] = "hot"
 
             # Direct model edits detach from the active named profile.
             if model_changed:
@@ -905,6 +1073,13 @@ class RuntimeState:
                     logger.exception("Rollback TTS after failed config change failed")
             raise
 
+        refresh_quota = getattr(self.miboy, "_refresh_quota_state", None)
+        if callable(refresh_quota):
+            try:
+                self.miboy.quota_override = False
+                refresh_quota()
+            except Exception:
+                logger.debug("Could not refresh quota state after config save")
         self.events.publish(
             "config", {"modes": modes, "restart_required": restart_required}
         )
@@ -943,6 +1118,19 @@ class RuntimeState:
                 out[key] = _ensure_options(value, "gpt_options")
             elif key == "thinking":
                 out[key] = validate_thinking(value)
+            elif key in TOKEN_KEYS:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ApiError(400, "invalid_field", f"{key} 必须是非负整数")
+                if isinstance(value, float) and not value.is_integer():
+                    raise ApiError(400, "invalid_field", f"{key} 必须是非负整数")
+                number = int(value)
+                if number < 0 or number > 10**12:
+                    raise ApiError(
+                        400,
+                        "invalid_field",
+                        f"{key} 超出范围（0 表示不限，最大 10^12）",
+                    )
+                out[key] = number
             elif key == "model":
                 out[key] = validate_model(value)
             elif key == "api_key":
@@ -1159,7 +1347,22 @@ class RuntimeState:
             "gpt_options": copy.deepcopy(base.get("gpt_options") or {}),
             "thinking": normalize_thinking(base.get("thinking") or ""),
             "proxy": base.get("proxy"),
+            "token_limit": int(base.get("token_limit") or 0),
         }
+        if "token_limit" in data:
+            raw_limit = data["token_limit"]
+            if raw_limit in (None, ""):
+                raw_limit = 0
+            if isinstance(raw_limit, bool) or not isinstance(raw_limit, (int, float)):
+                raise ApiError(400, "invalid_field", "token_limit 必须是非负整数")
+            if isinstance(raw_limit, float) and not raw_limit.is_integer():
+                raise ApiError(400, "invalid_field", "token_limit 必须是非负整数")
+            limit_value = int(raw_limit)
+            if limit_value < 0 or limit_value > 10**12:
+                raise ApiError(
+                    400, "invalid_field", "token_limit 超出范围（0 表示不限）"
+                )
+            result["token_limit"] = limit_value
         if "name" in data:
             result["name"] = _ensure_str(data["name"], "name", max_len=40).strip()
         elif not partial:
@@ -1279,6 +1482,16 @@ class RuntimeState:
                     "model_switch_failed",
                     f"模型切换失败：{self._error_message(exc)}",
                 ) from exc
+            if hasattr(self.miboy, "quota_override"):
+                self.miboy.quota_override = False
+            if (
+                getattr(self.miboy, "paused", False)
+                and getattr(self.miboy, "pause_reason", None) == "profile_quota"
+            ):
+                self.miboy.paused = False
+                self.miboy.pause_reason = None
+                if hasattr(self.miboy, "_emit"):
+                    self.miboy._emit("resume", reason="model_switch")
         self.events.publish("config", {"modes": {"model": "swap"}})
         return {"active_provider": profile_id, "config": self.config_public()}
 

@@ -110,5 +110,34 @@ class TokenStoreRetentionTests(unittest.TestCase):
             self.assertFalse((tmp_path / ".mi.token").exists())
 
 
+class UsageStoreTests(unittest.TestCase):
+    def test_record_and_limits(self):
+        from datetime import datetime
+        from xiaogpt.usage import UsageStore
+
+        with TemporaryDirectory() as tmp:
+            store = UsageStore(Path(tmp) / "usage.json")
+            now = datetime(2026, 12, 18, 12, 0).timestamp()
+            store.record("doubao:x", input_tokens=60, output_tokens=40, now=now)
+            store.record("doubao:x", input_tokens=30, output_tokens=20, now=now)
+            summary = store.summary(
+                "doubao:x",
+                {"daily": 120, "weekly": 0, "monthly": 0, "total": 0},
+                now=now,
+            )
+            self.assertEqual(summary["used"]["daily"], 150)
+            self.assertEqual(summary["used"]["total"], 150)
+            self.assertTrue(summary["blocked"])
+            self.assertEqual(summary["exceeded_scope"], "daily")
+            next_day = now + 86400
+            summary2 = store.summary(
+                "doubao:x",
+                {"daily": 120, "weekly": 0, "monthly": 0, "total": 0},
+                now=next_day,
+            )
+            self.assertEqual(summary2["used"]["daily"], 0)
+            self.assertFalse(summary2["blocked"])
+
+
 if __name__ == "__main__":
     unittest.main()

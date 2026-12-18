@@ -24,6 +24,7 @@ from rich.logging import RichHandler
 from yarl import URL
 
 from xiaogpt.bot import Chatbot
+from xiaogpt.usage import UsageStore, limits_from_config
 from xiaogpt.config import (
     COOKIE_TEMPLATE,
     LATEST_ASK_API,
@@ -166,6 +167,13 @@ class MiGPT:
         self.miio_service = None
         self.in_conversation = False
         self.paused = False
+        self.pause_reason: Optional[str] = None
+        self.quota_override = False
+        usage_path = os.getenv("XIAOGPT_USAGE_PATH")
+        if not usage_path:
+            config_home = os.getenv("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+            usage_path = str(Path(config_home) / "xiaogpt" / "usage.json")
+        self.usage = UsageStore(usage_path)
         self.started_at = time.time()
         self.last_poll_at: Optional[float] = None
         self.last_error: Optional[str] = None
@@ -197,12 +205,100 @@ class MiGPT:
     def pause(self) -> None:
         if not self.paused:
             self.paused = True
-            self._emit("pause")
+            self.pause_reason = "manual"
+            self._emit("pause", reason="manual")
 
     def resume(self) -> None:
-        if self.paused:
+        was_paused = self.paused
+        override = self.pause_reason in ("quota", "profile_quota")
+        if override:
+            self.quota_override = True
+        if was_paused:
             self.paused = False
-            self._emit("resume")
+            self.pause_reason = None
+            self._emit("resume", reason="quota_manual" if override else "manual")
+            if override:
+                self._emit("quota", **self.usage_status())
+
+    # -- token usage accounting / quotas -----------------------------------
+    def usage_status(self) -> dict[str, Any]:
+        try:
+            summary = self.usage.summary(
+                self.config.model,
+                limits_from_config(self.config),
+                override=self.quota_override,
+            )
+        except Exception as exc:  # noqa: BLE001 - status must never crash
+            self.log.warning("Could not read token usage: %s", exc)
+            summary = {
+                "model": self.config.model,
+                "used": {"daily": 0, "weekly": 0, "monthly": 0, "total": 0},
+                "limits": limits_from_config(self.config),
+                "blocked": False,
+                "reason": None,
+                "models": [],
+            }
+        summary["paused_for_quota"] = bool(
+            self.paused and self.pause_reason in ("quota", "profile_quota")
+        )
+        summary["override"] = bool(self.quota_override)
+        summary["paused_reason"] = self.pause_reason
+        return summary
+
+    def _record_usage(self, bot: Optional[Chatbot] = None) -> None:
+        source = bot or self.__dict__.get("chatbot")
+        if source is None:
+            return
+        usage = getattr(source, "last_usage", None)
+        if not usage:
+            return
+        try:
+            source.last_usage = None
+            recorded = self.usage.record(
+                self.config.model,
+                input_tokens=usage.get("input_tokens", 0),
+                output_tokens=usage.get("output_tokens", 0),
+                reasoning_tokens=usage.get("reasoning_tokens", 0),
+                cached_tokens=usage.get("cached_tokens", 0),
+            )
+            if recorded:
+                status = self.usage_status()
+                self._emit("usage", **status)
+        except Exception as exc:  # noqa: BLE001 - usage must never break chat
+            self.log.warning("Could not record token usage: %s", exc)
+
+    def _refresh_quota_state(self) -> None:
+        try:
+            summary = self.usage_status()
+        except Exception:
+            return
+        blocked = bool(summary.get("blocked"))
+        if self.quota_override and not blocked:
+            # New day/week/month rolled over (or the limit was raised).
+            self.quota_override = False
+            summary = self.usage_status()
+            blocked = bool(summary.get("blocked"))
+        if blocked and not self.quota_override:
+            if not (self.paused and self.pause_reason == "quota"):
+                self.paused = True
+                self.pause_reason = "quota"
+                reason = summary.get("reason") or "Token 用量已达上限"
+                self.last_error = (
+                    f"已停止接管：{reason}。跨周期会自动恢复，也可在网页手动恢复接管。"
+                )
+                self._emit("pause", reason="quota", message=self.last_error)
+                self._emit("quota", **summary)
+            return
+        if self.paused and self.pause_reason == "quota" and not blocked:
+            self.paused = False
+            self.pause_reason = None
+            self.last_error = None
+            self._emit("resume", reason="quota_reset")
+            self._emit("quota", **summary)
+
+    def _quota_allows(self) -> bool:
+        self._refresh_quota_state()
+        return not self.paused
 
     def record_error(self, message: str) -> None:
         """Expose the last runtime failure to the web console."""
@@ -527,6 +623,7 @@ class MiGPT:
         bot = Chatbot(self.config)
         try:
             answer = await bot.ask(query, **self.config.gpt_options)
+            self._record_usage(bot)
             return answer or ""
         finally:
             try:
@@ -806,6 +903,7 @@ class MiGPT:
             new_record = await self.last_record.get()
             self.polling_event.clear()  # stop polling when processing the question
             query = new_record.get("query", "").strip()
+            self._refresh_quota_state()
             if self.paused:
                 self.log.debug("Takeover paused; ignoring query: %s", query)
                 continue
@@ -874,6 +972,7 @@ class MiGPT:
                 print(f"{self.chatbot.name} 回答出错 {str(e)}")
             else:
                 print("回答完毕")
+                self._record_usage()
                 entry = {
                     "time": time.time(),
                     "query": query,
@@ -883,6 +982,7 @@ class MiGPT:
                 self.last_qa = entry
                 self.recent_qa.append(entry)
                 self._emit("qa", **entry)
+                self._refresh_quota_state()
             if self.in_conversation:
                 print(f"继续对话，或用 `{self.config.end_conversation}` 结束对话")
                 self._schedule_wakeup()
