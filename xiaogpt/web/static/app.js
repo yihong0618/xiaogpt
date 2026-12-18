@@ -71,9 +71,19 @@
 
   var TTS_PROVIDERS = {
     mi: {
-      label: '小米 API 语音（小爱原生 TTS）', engine: 'mi',
-      hint: '直接调用小米 API 让小爱音箱播报，无需任何密钥，效果和上方“小爱自带语音”一致。',
+      label: '小米 API 语音（mi 引擎，小爱朗读）', engine: 'mi',
+      hint: '直接调用小米接口让小爱音箱朗读文本，无需任何密钥，和顶部“小爱自带语音”是同一个 mi 引擎。',
       fields: []
+    },
+    mimo: {
+      label: '小米 MiMo TTS（自定义音色/风格）', engine: 'mimo',
+      hint: '调用小米 MiMo 语音大模型（mimo-v2.5-tts 等）合成音频再播放，需要 MiMo API Key；可选音色：mimo_default、冰糖、茉莉、苏打、白桦、Mia、Chloe、Milo、Dean。',
+      fields: [
+        { key: 'api_key', label: 'MiMo API Key（必填）', secret: true },
+        { key: 'model', label: '模型 ID（可选）', placeholder: 'mimo-v2.5-tts' },
+        { key: 'voice', label: '音色 ID（可选）', placeholder: 'mimo_default / 冰糖 / 茉莉 ...' },
+        { key: 'style', label: '风格描述（可选，自然语言）', placeholder: '温柔知性的女声，语速稍慢' }
+      ]
     },
     edge: {
       label: '微软 Edge 语音（免费）', engine: 'edge',

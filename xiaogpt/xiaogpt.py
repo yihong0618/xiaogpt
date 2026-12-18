@@ -574,6 +574,10 @@ class MiGPT:
     def _create_tts(self) -> TTS:
         if self.config.tts == "mi":
             return MiTTS(self.mina_service, self.device_id, self.config)
+        elif self.config.tts == "mimo":
+            from xiaogpt.tts.mimo import MiMoTTS
+
+            return MiMoTTS(self.mina_service, self.device_id, self.config)
         elif self.config.tts == "fish":
             return TetosLiveTTS(self.mina_service, self.device_id, self.config)
         else:

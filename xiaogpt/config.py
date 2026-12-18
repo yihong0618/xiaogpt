@@ -100,7 +100,7 @@ class Config:
     end_conversation: str = "结束持续对话"
     stream: bool = False
     tts: Literal[
-        "mi", "edge", "azure", "openai", "baidu", "google", "volc", "minimax", "fish"
+        "mi", "mimo", "edge", "azure", "openai", "baidu", "google", "volc", "minimax", "fish"
     ] = "mi"
     tts_options: dict[str, Any] = field(default_factory=dict)
     gpt_options: dict[str, Any] = field(default_factory=dict)

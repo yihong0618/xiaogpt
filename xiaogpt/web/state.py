@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_TTS = {
     "mi",
+    "mimo",
     "edge",
     "azure",
     "openai",
