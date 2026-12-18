@@ -11,11 +11,12 @@ import secrets
 import time
 from collections import deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
 from xiaogpt.bot import Chatbot
-from xiaogpt.config import Config, HARDWARE_COMMAND_DICT
+from xiaogpt.config import Config, HARDWARE_COMMAND_DICT, normalize_thinking
 from xiaogpt.config_store import (
     ConfigError,
     collect_secret_strings,
@@ -24,6 +25,11 @@ from xiaogpt.config_store import (
     mask_secrets_in_dict,
     redact_text,
     to_plain,
+)
+from xiaogpt.mi_login import (
+    MiLoginError,
+    MiQrLoginSession,
+    default_session_factory,
 )
 from xiaogpt.utils import validate_proxy
 
@@ -51,6 +57,7 @@ HOT_KEYS = {
     "stream",
     "verbose",
     "gpt_options",
+    "thinking",
 }
 MODEL_KEYS = {"model", "api_key", "api_base", "api_format", "proxy"}
 TTS_KEYS = {"tts", "tts_options", "volc_access_key", "volc_secret_key"}
@@ -58,7 +65,17 @@ RECONNECT_KEYS = {"hardware", "mi_did", "account", "password", "cookie"}
 WEB_KEYS = {"host", "port", "enabled"}
 EDITABLE_KEYS = HOT_KEYS | MODEL_KEYS | TTS_KEYS | RECONNECT_KEYS
 
-PROFILE_KEYS = ("model", "api_key", "api_base", "api_format", "gpt_options", "proxy")
+PROFILE_KEYS = (
+    "model",
+    "api_key",
+    "api_base",
+    "api_format",
+    "gpt_options",
+    "thinking",
+    "proxy",
+)
+# Renew Xiaomi service tokens in the background with the stored passToken.
+TOKEN_REFRESH_INTERVAL = 6 * 3600
 
 MODEL_RE = re.compile(r"^[^\s:]+:[^\s]+$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -270,6 +287,15 @@ def validate_tts(value: Any) -> str:
     return text
 
 
+def validate_thinking(value: Any) -> str:
+    try:
+        return normalize_thinking(value)
+    except ValueError as exc:
+        raise ApiError(
+            400, "invalid_field", "thinking 只能是默认（空）、开启(on) 或关闭(off)"
+        ) from exc
+
+
 def validate_web_key(key: str, value: Any) -> Any:
     if key == "host":
         text = _ensure_str(value, "web.host", max_len=253).strip()
@@ -305,6 +331,15 @@ class RuntimeState:
         self._lock = asyncio.Lock()
         self._log_handler: Optional[LogCaptureHandler] = None
         self._log_filter: Optional[RedactingLogFilter] = None
+        self.refresh_interval = TOKEN_REFRESH_INTERVAL
+        self.token_refresh: dict[str, Any] = {
+            "last_attempt_at": None,
+            "last_success_at": None,
+            "last_error": None,
+        }
+        self._refresh_task: Optional[asyncio.Task] = None
+        self._qr_login: Optional[MiQrLoginSession] = None
+        self.qr_session_factory: Optional[Any] = None  # test hook
         if hasattr(miboy, "add_listener"):
             miboy.add_listener(self._on_bot_event)
 
@@ -335,6 +370,178 @@ class RuntimeState:
             self.events.publish("error", data)
         else:
             self.events.publish(event, data)
+
+    async def start_background(self) -> None:
+        """Start background jobs (periodic Xiaomi token renewal)."""
+        if self._refresh_task is None or self._refresh_task.done():
+            self._refresh_task = asyncio.create_task(self._refresh_loop())
+
+    async def stop_background(self) -> None:
+        task, self._refresh_task = self._refresh_task, None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        if self._qr_login is not None:
+            await self._qr_login.cancel()
+
+    async def _refresh_loop(self) -> None:
+        interval = max(1, int(self.refresh_interval))
+        while True:
+            await asyncio.sleep(interval)
+            token_path = getattr(self.miboy, "mi_token_home", None)
+            if not token_path or not Path(token_path).is_file():
+                continue
+            try:
+                await self.refresh_login(manual=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - already recorded in token_refresh
+                logger.warning(
+                    "Automatic Xiaomi token renewal failed: %s",
+                    self.token_refresh.get("last_error"),
+                )
+
+    # -- Xiaomi account QR login & token renewal ---------------------------
+    def _ensure_qr_session(self) -> MiQrLoginSession:
+        if self._qr_login is None:
+            factory = self.qr_session_factory or default_session_factory
+            self._qr_login = MiQrLoginSession(session_factory=factory)
+        return self._qr_login
+
+    def _qr_public(self) -> dict:
+        if self._qr_login is None:
+            return {
+                "status": "idle",
+                "message": "",
+                "error": "",
+                "tips": "",
+                "started_at": None,
+                "expires_at": None,
+            }
+        state = self._qr_login.public_state()
+        state["started_at"] = _iso(state.get("started_at"))
+        state["expires_at"] = _iso(state.get("expires_at"))
+        return state
+
+    async def start_qr_login(self) -> dict:
+        if not getattr(self.miboy, "mi_token_home", None):
+            raise ApiError(409, "not_supported", "当前环境无法保存小米登录凭证")
+        session = self._ensure_qr_session()
+        try:
+            await session.start(self._complete_qr_login)
+        except MiLoginError as exc:
+            state = self._qr_public()
+            self.events.publish("qr_login", state)
+            raise ApiError(502, "qr_login_failed", self._error_message(exc)) from exc
+        state = self._qr_public()
+        self.events.publish("qr_login", state)
+        return state
+
+    async def qr_login_state(self) -> dict:
+        return self._qr_public()
+
+    async def cancel_qr_login(self) -> dict:
+        if self._qr_login is not None:
+            await self._qr_login.cancel()
+            state = self._qr_public()
+            self.events.publish("qr_login", state)
+        return self._qr_public()
+
+    async def _complete_qr_login(self, payload: dict) -> dict:
+        async with self._lock:
+            apply = getattr(self.miboy, "apply_qr_login", None)
+            if apply is None:
+                raise MiLoginError("当前运行环境不支持扫码登录")
+            try:
+                info = await apply(payload)
+            except Exception as exc:
+                raise MiLoginError(
+                    f"小米登录凭证保存失败：{self._error_message(exc)}"
+                ) from exc
+            info = info if isinstance(info, dict) else {}
+            if getattr(self.miboy, "config", None) is self.config:
+                try:
+                    self.store.save_config(self.config)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Could not persist device config: %s", exc)
+            message = self.redact_text(
+                str(info.get("message") or "扫码登录成功，凭证将自动续期")
+            )
+            self.token_refresh["last_success_at"] = _iso(time.time())
+            self.token_refresh["last_error"] = None
+            self.events.publish("qr_login", self._qr_public())
+            self.events.publish("reconnected", {})
+            return {"message": message}
+
+    async def logout_mi_account(self) -> dict:
+        async with self._lock:
+            if self._qr_login is not None:
+                await self._qr_login.cancel()
+            logout = getattr(self.miboy, "logout_mi_account", None)
+            if logout is not None:
+                await logout()
+            else:
+                token_path = getattr(self.miboy, "mi_token_home", None)
+                if token_path is not None and Path(token_path).exists():
+                    Path(token_path).unlink(missing_ok=True)
+            cfg = self.config
+            cfg.account = ""
+            cfg.password = ""
+            cfg.cookie = ""
+            self.token_refresh["last_success_at"] = None
+            self.token_refresh["last_error"] = None
+            try:
+                self.store.save_config(cfg)
+            except Exception as exc:
+                raise ApiError(
+                    500, "save_failed", f"保存失败：{self._error_message(exc)}"
+                ) from exc
+            self.events.publish("account_logout", {})
+            self.events.publish("config", {"modes": {"account": "reconnect"}})
+            return {
+                "logged_out": True,
+                "status": self.status(),
+                "config": self.config_public(),
+            }
+
+    async def refresh_login(self, manual: bool = True) -> dict:
+        async with self._lock:
+            token_path = getattr(self.miboy, "mi_token_home", None)
+            if not token_path or not Path(token_path).is_file():
+                if manual:
+                    raise ApiError(
+                        409, "not_logged_in", "小米账号尚未登录，请先扫码登录"
+                    )
+                return {"refreshed": False, "reason": "not_logged_in"}
+            self.token_refresh["last_attempt_at"] = _iso(time.time())
+            try:
+                if hasattr(self.miboy, "refresh_login"):
+                    result = await self.miboy.refresh_login()
+                else:
+                    await self.miboy.reconnect()
+                    result = {"refreshed": True}
+            except Exception as exc:
+                message = self._error_message(exc)
+                self.token_refresh["last_error"] = message
+                self.events.publish("token_refresh", {"ok": False, "error": message})
+                if manual:
+                    raise ApiError(
+                        400, "refresh_failed", f"自动续期失败：{message}"
+                    ) from exc
+                return {"refreshed": False, "error": message}
+            self.token_refresh["last_success_at"] = _iso(time.time())
+            self.token_refresh["last_error"] = None
+            self.events.publish("token_refreshed", {})
+            merged: dict[str, Any] = {
+                "refreshed": True,
+                "at": self.token_refresh["last_success_at"],
+            }
+            if isinstance(result, dict):
+                merged.update({k: v for k, v in result.items() if k not in merged})
+            return merged
 
     # -- redaction ---------------------------------------------------------
     def redact_text(self, text: str) -> str:
@@ -408,6 +615,17 @@ class RuntimeState:
         mina = getattr(bot, "mina_service", None)
         account = getattr(mina, "account", None) if mina is not None else None
         logged_in = bool(getattr(account, "token", None))
+        reauth_required = bool(getattr(account, "reauth_required", False))
+        account_token = getattr(account, "token", None) if account is not None else None
+        user_id = ""
+        token_device_id = ""
+        if isinstance(account_token, dict):
+            user_id = str(account_token.get("userId") or "")
+            token_device_id = str(account_token.get("deviceId") or "")
+        if not user_id:
+            user_id = str(cfg.account or "")
+        if not token_device_id:
+            token_device_id = str(getattr(bot, "device_id", "") or "")
         web_cfg = cfg.web if isinstance(cfg.web, dict) else {}
         auth = self.auth
         return {
@@ -431,6 +649,17 @@ class RuntimeState:
                 "configured": token_exists,
                 "updated_at": token_updated,
                 "encrypted": token_encrypted,
+                "reauth_required": reauth_required,
+            },
+            "auth": {
+                "logged_in": logged_in,
+                "reauth_required": reauth_required,
+                "can_auto_renew": bool(getattr(account, "pass_token", None)),
+                "last_refresh_at": self.token_refresh.get("last_success_at"),
+                "last_refresh_error": self.token_refresh.get("last_error"),
+                "refresh_interval_hours": round(self.refresh_interval / 3600, 1),
+                "account": user_id,
+                "device_id": token_device_id,
             },
             "logged_in": logged_in,
             "last_poll_at": _iso(getattr(bot, "last_poll_at", None)),
@@ -712,6 +941,8 @@ class RuntimeState:
                 out[key] = value
             elif key == "gpt_options":
                 out[key] = _ensure_options(value, "gpt_options")
+            elif key == "thinking":
+                out[key] = validate_thinking(value)
             elif key == "model":
                 out[key] = validate_model(value)
             elif key == "api_key":
@@ -909,6 +1140,7 @@ class RuntimeState:
             "api_base",
             "api_format",
             "gpt_options",
+            "thinking",
             "proxy",
         }
         unknown = set(data) - allowed
@@ -925,6 +1157,7 @@ class RuntimeState:
             "api_base": base.get("api_base"),
             "api_format": base.get("api_format"),
             "gpt_options": copy.deepcopy(base.get("gpt_options") or {}),
+            "thinking": normalize_thinking(base.get("thinking") or ""),
             "proxy": base.get("proxy"),
         }
         if "name" in data:
@@ -958,6 +1191,8 @@ class RuntimeState:
                 result["api_format"] = text
         if "gpt_options" in data:
             result["gpt_options"] = _ensure_options(data["gpt_options"], "gpt_options")
+        if "thinking" in data:
+            result["thinking"] = validate_thinking(data["thinking"])
         if "proxy" in data:
             result["proxy"] = validate_proxy_value(data["proxy"])
         return result
@@ -1059,7 +1294,14 @@ class RuntimeState:
                 base = None
         draft = {
             key: data[key]
-            for key in ("model", "api_base", "api_format", "gpt_options", "proxy")
+            for key in (
+                "model",
+                "api_base",
+                "api_format",
+                "gpt_options",
+                "thinking",
+                "proxy",
+            )
             if key in data
         }
         if "api_key" in data and data["api_key"] not in (None, ""):
@@ -1077,6 +1319,10 @@ class RuntimeState:
         draft.setdefault(
             "gpt_options", base.get("gpt_options") if base else self.config.gpt_options
         )
+        draft.setdefault(
+            "thinking", base.get("thinking", "") if base else self.config.thinking
+        )
+        draft["thinking"] = validate_thinking(draft.get("thinking"))
         draft.setdefault("proxy", base.get("proxy") if base else self.config.proxy)
         draft.setdefault(
             "api_key", base.get("api_key", "") if base else self.config.api_key
@@ -1085,7 +1331,9 @@ class RuntimeState:
         draft["api_base"] = validate_api_base(draft.get("api_base"))
         draft["proxy"] = validate_proxy_value(draft.get("proxy"))
         options = dict(_ensure_options(draft.get("gpt_options") or {}, "gpt_options"))
-        options.setdefault("max_tokens", 8)
+        thinking_on = draft["thinking"] == "on"
+        if not thinking_on:
+            options.setdefault("max_tokens", 8)
 
         test_config = copy.copy(self.config)
         for key in (
@@ -1095,6 +1343,7 @@ class RuntimeState:
             "api_format",
             "proxy",
             "gpt_options",
+            "thinking",
         ):
             setattr(test_config, key, draft.get(key))
         started = time.perf_counter()
@@ -1105,7 +1354,9 @@ class RuntimeState:
                 400, "connection_failed", f"初始化失败：{self._error_message(exc)}"
             ) from exc
         try:
-            reply = await asyncio.wait_for(bot.ask("ping", **options), timeout=30)
+            reply = await asyncio.wait_for(
+                bot.ask("ping", **options), timeout=60 if thinking_on else 30
+            )
         except asyncio.TimeoutError as exc:
             raise ApiError(504, "timeout", "连接超时") from exc
         except Exception as exc:

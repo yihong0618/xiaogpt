@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
 from collections import deque
 from contextlib import asynccontextmanager
@@ -48,6 +49,7 @@ class MiAccount(miservice.MiAccount):
     """
 
     pass_token: dict | None = None
+    reauth_required: bool = False
 
     def request(self, url, method="GET", **kwargs):
         request = super().request(url, method, **kwargs)
@@ -86,7 +88,59 @@ class MiAccount(miservice.MiAccount):
         await self._load_token()
         if not self.token and self.pass_token:
             self.token = dict(self.pass_token)
+        if self.token and self.token.get("passToken"):
+            return await self._login_with_pass_token(sid)
         return await super().login(sid)
+
+    async def _login_with_pass_token(self, sid: str) -> bool:
+        """Renew a service token with passToken only (no password/captcha).
+
+        Falling back to the password here would usually be blocked by captcha or
+        two-step verification anyway, so a dead passToken asks for a fresh QR
+        login instead of risking repeated failed password attempts.
+        """
+        token = dict(self.token or {})
+        try:
+            resp = await self._serviceLogin(f"serviceLogin?sid={sid}&_json=true")
+            if resp.get("code") != 0:
+                self.reauth_required = True
+                self._login_error = (
+                    "小米登录凭证已失效，请在「系统与安全」重新扫码登录"
+                    f"（code {resp.get('code')}）"
+                )
+                self.token = None
+                return False
+            missing = [
+                key
+                for key in ("userId", "passToken", "location", "nonce", "ssecurity")
+                if key not in resp
+            ]
+            if missing:
+                raise ValueError(f"login response missing keys: {', '.join(missing)}")
+            token["userId"] = resp["userId"]
+            token["passToken"] = resp["passToken"]
+            token[sid] = (
+                resp["ssecurity"],
+                await self._securityTokenService(
+                    resp["location"], resp["nonce"], resp["ssecurity"]
+                ),
+            )
+            self.token = token
+            self._login_error = None
+            self.reauth_required = False
+            if all(key in token for key in PASS_TOKEN_KEYS):
+                self.pass_token = {key: token[key] for key in PASS_TOKEN_KEYS}
+            if self.token_store:
+                await self.token_store.save_token(token)
+            return True
+        except Exception as exc:  # noqa: BLE001 - surface a friendly error instead
+            self.reauth_required = True
+            self._login_error = (
+                "小米登录自动续期失败，请在「系统与安全」重新扫码登录"
+                f"（{type(exc).__name__}）"
+            )
+            self.token = None
+            return False
 
     async def _load_token(self):
         if self.token is None and self.token_store:
@@ -115,6 +169,8 @@ class MiGPT:
         self.started_at = time.time()
         self.last_poll_at: Optional[float] = None
         self.last_error: Optional[str] = None
+        self.token_refreshed_at: Optional[float] = None
+        self._auth_lock = asyncio.Lock()
         self.last_qa: Optional[dict] = None
         self.recent_qa: deque[dict] = deque(maxlen=50)
         self._listeners: list[Callable[[str, dict], None]] = []
@@ -202,11 +258,16 @@ class MiGPT:
                     await asyncio.sleep(1 - d)
 
     async def init_all_data(self, refresh_token: bool = False):
-        await self.login_miboy(refresh_token)
-        await self._init_data_hardware()
-        self.mi_session.cookie_jar.update_cookies(self.get_cookie())
-        self.cookie_jar = self.mi_session.cookie_jar
-        self.tts  # init tts
+        async with self._auth_lock:
+            old_service = self.mina_service
+            await self.login_miboy(refresh_token)
+            if old_service is not None and self.mina_service is not old_service:
+                # The cached TTS backend points at the previous service/account.
+                await self._close_tts()
+            await self._init_data_hardware()
+            self.mi_session.cookie_jar.update_cookies(self.get_cookie())
+            self.cookie_jar = self.mi_session.cookie_jar
+            self.tts  # init tts
 
     async def login_miboy(self, refresh_token: bool = False):
         account = MiAccount(
@@ -458,6 +519,110 @@ class MiGPT:
         self.last_error = None
         await self.init_all_data(refresh_token=True)
         self._emit("reconnected")
+
+    async def refresh_login(self) -> dict[str, Any]:
+        """Renew all Xiaomi service tokens with the stored passToken."""
+        await self.reconnect()
+        self.token_refreshed_at = time.time()
+        return {"refreshed": True}
+
+    async def logout_mi_account(self) -> None:
+        """Forget Xiaomi credentials locally (token file and in-memory tokens)."""
+        token_store = EncryptedMiTokenStore(str(self.mi_token_home), self.cipher)
+        await token_store.clear_token()
+        seen: set[int] = set()
+        for service in (self.mina_service, self.miio_service):
+            account = getattr(service, "account", None) if service else None
+            if account is None or id(account) in seen:
+                continue
+            seen.add(id(account))
+            account.token = None
+            account.pass_token = None
+            account.reauth_required = False
+        self.device_id = ""
+        self.cookie_jar = None
+        try:
+            self.mi_session.cookie_jar.clear()
+        except Exception:  # pragma: no cover - best effort
+            pass
+        await self._close_tts()
+        self.last_error = "已退出小米账号登录，扫码登录后即可恢复接管"
+
+    async def apply_qr_login(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Persist credentials from a QR login and reconnect the runtime.
+
+        The long-lived passToken from the QR confirmation is exchanged for
+        micoapi/xiaomiio service tokens and saved through the encrypted token
+        store before any device initialisation is attempted.
+        """
+        user_id = str(payload.get("userId") or "").strip()
+        pass_token = str(payload.get("passToken") or "").strip()
+        if not user_id or not pass_token:
+            raise ValueError("扫码登录返回的凭证不完整")
+        token_store = EncryptedMiTokenStore(str(self.mi_token_home), self.cipher)
+        existing = await token_store.load_token()
+        device_id = ""
+        if isinstance(existing, dict):
+            device_id = str(existing.get("deviceId") or "")
+        if not device_id:
+            device_id = secrets.token_hex(8).upper()
+        account = MiAccount(self.mi_session, "", "", token_store)
+        account.token = {
+            "deviceId": device_id,
+            "userId": user_id,
+            "passToken": pass_token,
+        }
+        account.pass_token = {key: account.token[key] for key in PASS_TOKEN_KEYS}
+        for sid in ("micoapi", "xiaomiio"):
+            ok = await account.login(sid)
+            if not ok or not account.token:
+                raise ValueError(
+                    getattr(account, "_login_error", "") or "换取小米服务令牌失败"
+                )
+        try:
+            if not self.config.hardware or not self.config.mi_did:
+                try:
+                    probe = MiNAService(account)
+                    devices = await asyncio.wait_for(probe.device_list(), timeout=15)
+                except Exception:  # noqa: BLE001 - auto-detection is best effort
+                    devices = []
+                xiaoai = [
+                    d for d in devices if isinstance(d, dict) and d.get("hardware")
+                ]
+                if xiaoai:
+                    picked = None
+                    if self.config.mi_did:
+                        picked = next(
+                            (
+                                d
+                                for d in xiaoai
+                                if str(d.get("miotDID", "")) == str(self.config.mi_did)
+                            ),
+                            None,
+                        )
+                    if picked is None and self.config.hardware:
+                        picked = next(
+                            (
+                                d
+                                for d in xiaoai
+                                if d.get("hardware") == self.config.hardware
+                            ),
+                            None,
+                        )
+                    if picked is None:
+                        picked = xiaoai[0]
+                    if picked.get("hardware"):
+                        self.config.hardware = str(picked["hardware"])
+                    if picked.get("miotDID"):
+                        self.config.mi_did = str(picked["miotDID"])
+            await self.reconnect()
+        except Exception as exc:  # noqa: BLE001 - credentials are already saved
+            message = f"扫码登录成功，凭证已加密保存；但设备初始化失败：{exc}"[:300]
+            self.last_error = message
+            self._emit("error", message=message)
+            return {"message": message, "reconnect_failed": True}
+        self.token_refreshed_at = time.time()
+        return {"message": "扫码登录成功，设备已重新连接，凭证将自动续期"}
 
     async def wait_for_tts_finish(self):
         while True:

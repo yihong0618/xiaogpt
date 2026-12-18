@@ -350,6 +350,41 @@ class EncryptedMiTokenStore:
             )
             await asyncio.to_thread(atomic_write_text, self.token_path, payload + "\n")
         elif self.token_path.exists():
+            # miservice calls ``save_token()`` with no argument when a service
+            # token is rejected, which would also drop the long-lived passToken
+            # and force a fresh QR login after restart. Keep the passToken-only
+            # credentials so the next request can renew automatically.
+            minimal: Optional[dict] = None
+            existing = await self.load_token()
+            if isinstance(existing, dict) and all(
+                existing.get(key) for key in ("deviceId", "userId", "passToken")
+            ):
+                minimal = {
+                    key: existing[key] for key in ("deviceId", "userId", "passToken")
+                }
+            if minimal is not None:
+                payload = self.cipher.encrypt(
+                    json.dumps(minimal, ensure_ascii=False, indent=2)
+                )
+                try:
+                    await asyncio.to_thread(
+                        atomic_write_text, self.token_path, payload + "\n"
+                    )
+                except OSError as exc:
+                    logger.exception(
+                        "Exception on trimming token %s: %s", self.token_path, exc
+                    )
+                return
+            try:
+                await asyncio.to_thread(self.token_path.unlink)
+            except OSError as exc:
+                logger.exception(
+                    "Exception on removing token %s: %s", self.token_path, exc
+                )
+
+    async def clear_token(self) -> None:
+        """Explicitly delete stored credentials (logout/re-login)."""
+        if self.token_path.exists():
             try:
                 await asyncio.to_thread(self.token_path.unlink)
             except OSError as exc:

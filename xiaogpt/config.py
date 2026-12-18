@@ -44,6 +44,25 @@ PROVIDER_API_KEY_ENVS = {
 }
 
 KEY_WORD = ("帮我", "请")
+THINKING_MODES = ("", "off", "on")
+
+
+def normalize_thinking(value: Any) -> str:
+    """Normalize a thinking-mode setting to '', 'off' or 'on'."""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    text = str(value).strip().lower()
+    if text in ("", "default", "auto", "none"):
+        return "" if text in ("", "default", "auto") else "off"
+    if text in ("1", "true", "yes", "on", "enable", "enabled"):
+        return "on"
+    if text in ("0", "false", "no", "off", "disable", "disabled"):
+        return "off"
+    raise ValueError(f"Invalid thinking mode {value!r}, expected 'on' or 'off'")
+
+
 CHANGE_PROMPT_KEY_WORD = ("更改提示词",)
 PROMPT = "以下请用 300 字以内回答，请只回答文字不要带链接"
 # simulate_xiaoai_question
@@ -85,6 +104,9 @@ class Config:
     ] = "mi"
     tts_options: dict[str, Any] = field(default_factory=dict)
     gpt_options: dict[str, Any] = field(default_factory=dict)
+    # Thinking/reasoning mode for the active model: "" (model default),
+    # "off" (fast, no thinking) or "on" (reasoning enabled).
+    thinking: str = ""
     # Named model configurations managed by the Web UI.
     providers: list[dict[str, Any]] = field(default_factory=list)
     active_provider: str = ""
@@ -92,6 +114,7 @@ class Config:
     web: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.thinking = normalize_thinking(self.thinking)
         if self.proxy:
             validate_proxy(self.proxy)
         if "model" in self.gpt_options:

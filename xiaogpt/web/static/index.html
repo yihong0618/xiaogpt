@@ -101,24 +101,44 @@
       </section>
 
       <section id="tab-models" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么配（4 步）：</strong>① 服务商选你买的平台 ② 模型保持默认即可 ③ 粘贴 API Key ④ 点「保存并切换」，再点「测试连接」确认能用。<br>
+          <strong>思考模式怎么选：</strong>平时聊天选「快速模式」响应更快；复杂问题选「思考模式」回答更稳；不确定就选「默认」。其他参数都不用管，收在下面的「高级配置」里。
+        </div>
         <div class="card">
           <div class="card-head">
-            <h2>当前生效模型</h2>
-            <span class="muted small">直接保存会切换运行时模型；密钥留空表示保持不变</span>
+            <h2>当前模型</h2>
+            <span class="muted small">选服务商 → 填模型和 API Key → 保存</span>
           </div>
-          <form id="current-model-form" class="form-grid" autocomplete="off">
-            <label class="field"><span>模型（provider:model）</span><input id="cur-model" type="text" placeholder="openai:gpt-4o-mini" required></label>
-            <label class="field"><span>API Key</span><input id="cur-api-key" type="password" placeholder="留空表示保持当前密钥" autocomplete="new-password"></label>
-            <label class="field"><span>API Base（可选）</span><input id="cur-api-base" type="text" placeholder="https://api.openai.com/v1"></label>
-            <label class="field"><span>API Format（可选）</span><input id="cur-api-format" type="text" placeholder="chat"></label>
-            <label class="field"><span>代理（可选）</span><input id="cur-proxy" type="text" placeholder="http://127.0.0.1:7890"></label>
-            <div class="field field-actions">
-              <span>&nbsp;</span>
-              <div class="btn-row">
-                <button id="btn-save-current" class="btn primary" type="submit">保存并切换</button>
-                <button id="btn-clear-cur-key" class="btn danger-ghost" type="button">清除密钥</button>
-              </div>
+          <form id="current-model-form" autocomplete="off">
+            <div class="form-grid">
+              <label class="field"><span>服务商</span><select id="cur-vendor"></select></label>
+              <label class="field"><span>模型</span><input id="cur-model" type="text" list="cur-model-list" placeholder="gpt-4o-mini" required><datalist id="cur-model-list"></datalist></label>
+              <label class="field"><span>API Key</span><input id="cur-api-key" type="password" placeholder="留空表示保持当前密钥" autocomplete="new-password"></label>
+              <label class="field"><span>思考模式</span>
+                <select id="cur-thinking">
+                  <option value="">默认（跟随模型）</option>
+                  <option value="off">快速模式（关闭思考，响应更快）</option>
+                  <option value="on">思考模式（开启推理，回答更稳）</option>
+                </select>
+              </label>
             </div>
+            <p id="cur-vendor-hint" class="hint"></p>
+            <details id="cur-advanced" class="advanced-box">
+              <summary>高级配置（一般不用改）</summary>
+              <div class="form-grid">
+                <label class="field"><span>API Base（可选）</span><input id="cur-api-base" type="text" placeholder="留空使用服务商默认地址"></label>
+                <label class="field"><span>API Format（可选）</span><input id="cur-api-format" type="text" placeholder="chat"></label>
+                <label class="field"><span>代理（可选）</span><input id="cur-proxy" type="text" placeholder="http://127.0.0.1:7890"></label>
+              </div>
+              <label class="field"><span>扩展参数 gpt_options（JSON，可选）</span><textarea id="cur-gpt-options" rows="2" placeholder='{"temperature": 0.7}'></textarea></label>
+            </details>
+            <div class="btn-row">
+              <button id="btn-save-current" class="btn primary" type="submit">保存并切换</button>
+              <button id="btn-test-current" class="btn" type="button">测试连接</button>
+              <button id="btn-clear-cur-key" class="btn danger-ghost" type="button">清除密钥</button>
+            </div>
+            <div id="cur-test-result" class="answer-box hidden"></div>
           </form>
         </div>
 
@@ -129,14 +149,28 @@
           </div>
           <form id="profile-form" class="profile-form hidden" autocomplete="off">
             <div class="form-grid">
-              <label class="field"><span>名称</span><input id="pf-name" type="text" placeholder="例如：DeepSeek 主力" required></label>
-              <label class="field"><span>模型（provider:model）</span><input id="pf-model" type="text" placeholder="deepseek:deepseek-chat" required></label>
+              <label class="field"><span>配置名称</span><input id="pf-name" type="text" placeholder="例如：DeepSeek 主力" required></label>
+              <label class="field"><span>服务商</span><select id="pf-vendor"></select></label>
+              <label class="field"><span>模型</span><input id="pf-model" type="text" list="pf-model-list" placeholder="deepseek-chat" required><datalist id="pf-model-list"></datalist></label>
               <label class="field"><span>API Key</span><input id="pf-api-key" type="password" placeholder="请输入 API Key" autocomplete="new-password"></label>
-              <label class="field"><span>API Base（可选）</span><input id="pf-api-base" type="text" placeholder="https://api.deepseek.com"></label>
-              <label class="field"><span>API Format（可选）</span><input id="pf-api-format" type="text" placeholder="chat"></label>
-              <label class="field"><span>代理（可选）</span><input id="pf-proxy" type="text" placeholder="http://127.0.0.1:7890"></label>
+              <label class="field"><span>思考模式</span>
+                <select id="pf-thinking">
+                  <option value="">默认（跟随模型）</option>
+                  <option value="off">快速模式（关闭思考，响应更快）</option>
+                  <option value="on">思考模式（开启推理，回答更稳）</option>
+                </select>
+              </label>
             </div>
-            <label class="field"><span>扩展参数 gpt_options（JSON，可选）</span><textarea id="pf-gpt-options" rows="3" placeholder='{"temperature": 0.7}'></textarea></label>
+            <p id="pf-vendor-hint" class="hint"></p>
+            <details id="pf-advanced" class="advanced-box">
+              <summary>高级配置（一般不用改）</summary>
+              <div class="form-grid">
+                <label class="field"><span>API Base（可选）</span><input id="pf-api-base" type="text" placeholder="留空使用服务商默认地址"></label>
+                <label class="field"><span>API Format（可选）</span><input id="pf-api-format" type="text" placeholder="chat"></label>
+                <label class="field"><span>代理（可选）</span><input id="pf-proxy" type="text" placeholder="http://127.0.0.1:7890"></label>
+              </div>
+              <label class="field"><span>扩展参数 gpt_options（JSON，可选）</span><textarea id="pf-gpt-options" rows="2" placeholder='{"temperature": 0.7}'></textarea></label>
+            </details>
             <div class="btn-row">
               <button id="btn-save-profile" class="btn primary" type="submit">保存配置</button>
               <button id="btn-test-profile" class="btn" type="button">测试连接</button>
@@ -176,6 +210,9 @@
       </section>
 
       <section id="tab-wake" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么用：</strong>在「唤醒词」里写你想让小爱交给大模型回答的开头词（每行一个，比如 帮我）；下面这些口令、提示词都有默认值，新手不用改，直接点保存即可。
+        </div>
         <div class="card">
           <div class="card-head"><h2>唤醒词与对话口令</h2><span class="muted small">每行一个；各项之间不能重复</span></div>
           <form id="wake-form">
@@ -204,44 +241,111 @@
       </section>
 
       <section id="tab-tts" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么选：</strong>不想折腾就选「小爱自带语音」，点保存即可；想要更好听的声音选「自定义 TTS」，再挑服务商、粘贴对应的密钥（不知道填什么就看选中服务商下面的提示）。需要改高级参数再展开「高级配置」。
+        </div>
         <div class="grid-2">
           <div class="card">
-            <div class="card-head"><h2>TTS 引擎与参数</h2></div>
-            <form id="tts-form">
-              <label class="field"><span>引擎</span><select id="tts-engine"></select></label>
-              <label class="field"><span>tts_options（JSON 对象）</span><textarea id="tts-options" rows="7" placeholder='{"voice": "zh-CN-XiaoxiaoNeural"}'></textarea></label>
-              <div class="form-grid">
-                <label class="field"><span>火山 Access Key</span><input id="tts-volc-ak" type="password" placeholder="留空表示保持不变" autocomplete="new-password"></label>
-                <label class="field"><span>火山 Secret Key</span><input id="tts-volc-sk" type="password" placeholder="留空表示保持不变" autocomplete="new-password"></label>
-              </div>
-              <p class="hint">tts_options 中若包含密钥类字段，回显为 ****xxxx；保持不变直接保存即可，不会覆盖真实密钥。</p>
-              <div class="btn-row"><button id="btn-save-tts" class="btn primary" type="submit">保存并热切换 TTS</button></div>
-            </form>
+            <div class="card-head"><h2>语音播报方式</h2><span class="muted small">保存后立即生效</span></div>
+            <div class="choice-row" id="tts-mode-row">
+              <label class="choice-card">
+                <input type="radio" name="tts-mode" value="mi">
+                <div>
+                  <div class="choice-title">小爱自带语音</div>
+                  <div class="muted small">推荐，零配置。直接把回复文字交给小爱音箱朗读。</div>
+                </div>
+              </label>
+              <label class="choice-card">
+                <input type="radio" name="tts-mode" value="custom">
+                <div>
+                  <div class="choice-title">自定义 TTS</div>
+                  <div class="muted small">声音更自然，需要选择服务商并填写密钥（如火山引擎、OpenAI、Edge 等）。</div>
+                </div>
+              </label>
+            </div>
+            <div id="tts-custom-box" class="hidden">
+              <label class="field"><span>TTS 服务商</span><select id="tts-provider"></select></label>
+              <div id="tts-simple-fields" class="form-grid"></div>
+              <p id="tts-provider-hint" class="hint"></p>
+              <details id="tts-advanced" class="advanced-box">
+                <summary>高级配置（一般不用改）</summary>
+                <label class="field"><span>实际引擎标识 tts</span><select id="tts-engine"></select></label>
+                <label class="field"><span>扩展参数 tts_options（JSON 对象）</span><textarea id="tts-options" rows="5" placeholder='{"voice": "zh-CN-XiaoxiaoNeural"}'></textarea></label>
+                <p class="hint">上面简单填写的内容会自动合并进 tts_options 并覆盖同名项；密钥类字段保存后回显为 ****xxxx。</p>
+              </details>
+            </div>
+            <div class="btn-row"><button id="btn-save-tts" class="btn primary" type="button">保存 TTS 设置</button></div>
           </div>
           <div class="card">
             <div class="card-head"><h2>试听播报</h2></div>
             <label class="field"><span>发送到小爱音箱的文本</span><textarea id="say-text" rows="3" placeholder="例如：你好，我是小爱，现在由大模型接管"></textarea></label>
             <div class="btn-row"><button id="btn-say" class="btn" type="button">立即播报</button></div>
-            <p class="muted small">播报依赖小米设备已登录并完成初始化。</p>
+            <p class="muted small">播报依赖小米设备已登录并完成初始化；修改 TTS 后建议先在这里试听一次。</p>
           </div>
         </div>
       </section>
 
       <section id="tab-system" class="tab-panel">
+        <div class="help-box">
+          <strong>怎么用（3 步）：</strong>① 点「扫码登录」，用手机小米 App（我的 → 右上角扫一扫）扫描二维码并在手机上确认 ② 页面会自动识别你的小爱音箱型号和 DID ③ 之后登录凭证自动续期，不用再管。要换账号或停用，点「退出登录」。<br>
+          密码登录（账号 / 密码 / Cookie）容易触发验证码和两步验证，已收进「高级」，一般不用管。
+        </div>
+        <div class="card" id="mi-login-card">
+          <div class="card-head">
+            <h2>小米账号</h2>
+            <span id="mi-login-badge" class="badge muted-badge">未登录</span>
+          </div>
+          <p class="muted small">推荐用手机小米 App 扫码登录：不用输密码，也不用处理图形验证码和两步验证。登录凭证会加密保存，并在后台自动续期。</p>
+          <div class="mi-login-grid">
+            <div id="mi-qr-box" class="mi-qr-box hidden">
+              <img id="mi-qr-img" alt="小米账号登录二维码" width="190" height="190">
+              <div id="mi-qr-status" class="small"></div>
+              <div id="mi-qr-tips" class="muted small"></div>
+            </div>
+            <div>
+              <div class="btn-row">
+                <button id="btn-mi-qr" class="btn primary" type="button">扫码登录</button>
+                <button id="btn-mi-refresh" class="btn hidden" type="button">立即续期</button>
+                <button id="btn-mi-logout" class="btn danger-ghost hidden" type="button">退出登录</button>
+                <button id="btn-mi-cancel" class="btn ghost hidden" type="button">取消扫码</button>
+              </div>
+              <dl class="kv">
+                <div><dt>登录状态</dt><dd id="mi-login-state">-</dd></div>
+                <div><dt>自动续期</dt><dd id="mi-refresh-info">-</dd></div>
+                <div><dt>上次续期 / 登录</dt><dd id="mi-refresh-at">-</dd></div>
+              </dl>
+            </div>
+          </div>
+        </div>
+
         <div class="grid-2">
           <div class="card">
-            <div class="card-head"><h2>设备与账号</h2><span class="muted small">保存后会触发重连</span></div>
-            <p class="muted small">型号印在音箱底部铭牌上；嫌麻烦就直接去「总览」点“获取设备列表”，再点设备那一条，型号和 DID 会自动填好。设备列表需要小米账号登录成功后才有。</p>
-            <form id="device-form" autocomplete="off">
-              <div class="form-grid">
-                <label class="field"><span>设备型号 hardware</span><select id="sys-hardware"></select></label>
-                <label class="field"><span>设备 DID（mi_did）</span><input id="sys-did" type="text"></label>
-                <label class="field"><span>小米账号</span><input id="sys-account" type="text" placeholder="手机号 / 小米 ID"></label>
-                <label class="field"><span>密码</span><input id="sys-password" type="password" placeholder="留空表示保持不变" autocomplete="new-password"></label>
-              </div>
-              <label class="field"><span>Cookie（可选）</span><textarea id="sys-cookie" rows="2" placeholder="留空表示保持不变"></textarea></label>
-              <div class="btn-row"><button id="btn-save-device" class="btn primary" type="submit">保存并重连</button></div>
-            </form>
+            <div class="card-head"><h2>设备</h2><span class="muted small">配置变化会自动保存并重连</span></div>
+            <dl class="kv hidden" id="device-summary">
+              <div><dt>设备型号</dt><dd id="dev-sum-model">-</dd></div>
+              <div><dt>设备 DID</dt><dd id="dev-sum-did">-</dd></div>
+              <div><dt>小米账号</dt><dd id="dev-sum-account">-</dd></div>
+              <div><dt>密码</dt><dd>******</dd></div>
+            </dl>
+            <div id="device-form-wrap">
+              <p class="muted small">扫码登录成功后，你的小爱音箱型号和 DID 会自动识别并显示在这里，无需手动填写。</p>
+              <form id="device-form" autocomplete="off">
+                <div class="form-grid">
+                  <label class="field"><span>设备型号 hardware</span><select id="sys-hardware"></select></label>
+                  <label class="field"><span>设备 DID（mi_did）</span><input id="sys-did" type="text"></label>
+                </div>
+                <details id="device-advanced" class="advanced-box">
+                  <summary>高级：账号密码 / Cookie 登录（不推荐）</summary>
+                  <p class="hint">仅在扫码不可用时使用。密码登录经常会被小米要求图形验证码或两步验证，导致无法在网页里完成。</p>
+                  <div class="form-grid">
+                    <label class="field"><span>小米账号</span><input id="sys-account" type="text" placeholder="手机号 / 小米 ID"></label>
+                    <label class="field"><span>密码</span><input id="sys-password" type="password" placeholder="留空表示保持不变" autocomplete="new-password"></label>
+                  </div>
+                  <label class="field"><span>Cookie（可选）</span><textarea id="sys-cookie" rows="2" placeholder="留空表示保持不变"></textarea></label>
+                </details>
+                <div class="btn-row"><button id="btn-save-device" class="btn primary" type="submit">保存设备设置</button></div>
+              </form>
+            </div>
           </div>
 
           <div class="card">

@@ -9,6 +9,8 @@
     providers: null,
     session: { recent: [], history: [] },
     editingProfileId: null,
+    qr: null,
+    qrTimer: null,
     eventSource: null,
     pollTimer: null,
     refreshing: false,
@@ -22,6 +24,120 @@
     wake: '唤醒词与提示词',
     tts: '语音 TTS',
     system: '系统与安全'
+  };
+
+  var VENDORS = {
+    deepseek: {
+      label: 'DeepSeek', provider: 'deepseek', apiBase: '', apiFormat: '',
+      models: ['deepseek-chat', 'deepseek-reasoner'],
+      hint: '模型填 deepseek-chat（快速）或 deepseek-reasoner（思考）；也可以在下面“思考模式”里切换。'
+    },
+    doubao: {
+      label: '豆包（火山方舟）', provider: 'doubao', apiBase: '', apiFormat: '',
+      models: ['doubao-seed-1-6-250615', 'doubao-seed-1-6-flash-250615'],
+      hint: '模型填火山方舟的模型 ID 或接入点 ep-xxxx；支持“思考模式”开关。'
+    },
+    qwen: {
+      label: '通义千问（阿里云百炼）', provider: 'openai',
+      apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiFormat: 'chat',
+      models: ['qwen-plus', 'qwen-turbo', 'qwen3-max'],
+      hint: '已自动填好百炼兼容地址；“思考模式”会映射为 enable_thinking。'
+    },
+    openai: {
+      label: 'OpenAI', provider: 'openai', apiBase: '', apiFormat: '',
+      models: ['gpt-4o-mini', 'gpt-5-mini', 'gpt-5'],
+      hint: 'OpenAI 推理模型支持“思考模式”；gpt-4o 等普通模型会忽略该开关。'
+    },
+    moonshot: {
+      label: '月之暗面 Kimi', provider: 'moonshot',
+      apiBase: 'https://api.moonshot.cn/v1', apiFormat: '',
+      models: ['kimi-k2-0905-preview', 'kimi-latest'],
+      hint: '已填好国内站地址，可在“高级配置”里修改。'
+    },
+    zai: {
+      label: '智谱 GLM', provider: 'zai',
+      apiBase: 'https://open.bigmodel.cn/api/paas/v4', apiFormat: '',
+      models: ['glm-4.6'],
+      hint: '已填好智谱开放平台地址，可在“高级配置”里修改。'
+    },
+    custom: {
+      label: '自定义（自己填 provider:model）', provider: '', apiBase: '', apiFormat: '',
+      models: [],
+      hint: '模型栏直接填完整格式 provider:model，例如 ollama:llama3。'
+    }
+  };
+
+  var THINKING_LABELS = { '': '默认（跟随模型）', 'off': '快速模式（关闭思考）', 'on': '思考模式（开启推理）' };
+
+  var TTS_PROVIDERS = {
+    edge: {
+      label: '微软 Edge 语音（免费）', engine: 'edge',
+      hint: '无需密钥，直接可用；音色不填默认 zh-CN-XiaoxiaoNeural。',
+      fields: [{ key: 'voice', label: '音色（可选）', placeholder: 'zh-CN-XiaoxiaoNeural' }]
+    },
+    openai: {
+      label: 'OpenAI TTS', engine: 'openai',
+      hint: '需要 OpenAI API Key，也支持填 OpenAI 兼容的语音服务地址。',
+      fields: [
+        { key: 'api_key', label: 'API Key', secret: true },
+        { key: 'voice', label: '音色（可选）', placeholder: 'alloy' },
+        { key: 'api_base', label: 'API 地址（可选）', placeholder: 'https://api.openai.com/v1' },
+        { key: 'model', label: '模型（可选）', placeholder: 'tts-1' }
+      ]
+    },
+    volc: {
+      label: '火山引擎语音', engine: 'volc',
+      hint: '在火山引擎语音技术控制台创建应用后可拿到这三项。',
+      fields: [
+        { key: 'access_key', label: 'Access Key', secret: true },
+        { key: 'secret_key', label: 'Secret Key', secret: true },
+        { key: 'app_key', label: 'App Key', secret: true },
+        { key: 'voice', label: '音色（可选）', placeholder: 'zh_female_qingxin' }
+      ]
+    },
+    azure: {
+      label: '微软 Azure 语音', engine: 'azure',
+      hint: '在 Azure 语音服务里获取密钥和区域（例如 eastasia）。',
+      fields: [
+        { key: 'speech_key', label: 'Speech Key', secret: true },
+        { key: 'speech_region', label: '区域 Region', placeholder: 'eastasia' },
+        { key: 'voice', label: '音色（可选）', placeholder: 'zh-CN-XiaoxiaoNeural' }
+      ]
+    },
+    minimax: {
+      label: 'MiniMax 语音', engine: 'minimax',
+      hint: '填 MiniMax 开放平台的 API Key 和 Group ID。',
+      fields: [
+        { key: 'api_key', label: 'API Key', secret: true },
+        { key: 'group_id', label: 'Group ID' },
+        { key: 'voice', label: '音色（可选）' }
+      ]
+    },
+    baidu: {
+      label: '百度语音', engine: 'baidu',
+      hint: '填百度智能云语音技术的 API Key 和 Secret Key。',
+      fields: [
+        { key: 'api_key', label: 'API Key', secret: true },
+        { key: 'secret_key', label: 'Secret Key', secret: true },
+        { key: 'voice', label: '音色（可选）' }
+      ]
+    },
+    fish: {
+      label: 'Fish Audio', engine: 'fish',
+      hint: '填 Fish Audio 的 API Key，音色可填官方音色 ID。',
+      fields: [
+        { key: 'api_key', label: 'API Key', secret: true },
+        { key: 'voice', label: '音色（可选）' }
+      ]
+    },
+    google: {
+      label: 'Google 语音', engine: 'google',
+      hint: '需要本机具备 Google 应用凭据（GOOGLE_APPLICATION_CREDENTIALS），一般用户无需选择。',
+      fields: [{ key: 'voice', label: '音色（可选）', placeholder: 'cmn-CN-Wavenet-A' }]
+    },
+    custom: {
+      label: '其他（自己在高级配置里填 JSON）', engine: '', hint: '在下方高级配置里直接填写引擎标识和 JSON 参数。', fields: []
+    }
   };
 
   function esc(value) {
@@ -200,6 +316,7 @@
     renderSession();
     connectEvents();
     startPolling();
+    refreshQrState();
   }
 
   async function refreshAll(silent) {
@@ -281,13 +398,22 @@
       var active = (state.providers.providers || []).filter(function (p) { return p.id === s.active_provider; })[0];
       providerName = active ? active.name : s.active_provider;
     }
-    $('ov-provider-sub').textContent = providerName ? ('档案：' + providerName) : ('档案数：' + (s.providers_count || 0));
+    $('ov-provider-sub').textContent = (providerName ? ('档案：' + providerName) : ('档案数：' + (s.providers_count || 0))) + ' · ' + (THINKING_LABELS[(state.config && state.config.thinking) || ''] || THINKING_LABELS['']);
     $('ov-tts').textContent = s.tts || '-';
     $('ov-keyword').textContent = (s.keyword || []).join(' / ') || '-';
-    $('ov-login').textContent = s.logged_in ? '已登录' : (s.token && s.token.configured ? '已保存凭据' : '未登录');
-    $('ov-token-sub').textContent = s.token && s.token.configured
+    var auth = s.auth || {};
+    if (s.logged_in) {
+      $('ov-login').textContent = '已登录';
+    } else if (auth.reauth_required) {
+      $('ov-login').textContent = '已失效';
+    } else {
+      $('ov-login').textContent = (s.token && s.token.configured) ? '已保存凭据' : '未登录';
+    }
+    var tokenSub = s.token && s.token.configured
       ? ('token ' + (s.token.encrypted ? '已加密' : '未加密') + ' · ' + fmtTime(s.token.updated_at))
-      : '登录后自动生成加密 token';
+      : '请到「系统与安全」扫码登录';
+    if (auth.last_refresh_error) tokenSub = '续期失败：' + auth.last_refresh_error;
+    $('ov-token-sub').textContent = tokenSub;
     $('ov-device').textContent = s.mi_did || '未指定';
     $('ov-hardware-sub').textContent = (s.hardware || '-') + (s.device_id ? (' · ' + s.device_id) : '');
     $('ov-poll').textContent = fmtTime(s.last_poll_at);
@@ -302,6 +428,8 @@
     $('chat-inconv').textContent = s.in_conversation ? '是' : '否';
     $('chat-poll').textContent = fmtTime(s.last_poll_at);
     $('chat-last-error').textContent = s.last_error || '无';
+
+    renderMiLogin();
   }
 
   function renderQaInto(container, items, emptyText) {
@@ -374,10 +502,8 @@
     if (!cfg) return;
 
     if (force || !isEditing($('current-model-form'))) {
-      $('cur-model').value = cfg.model || '';
-      $('cur-api-base').value = cfg.api_base || '';
-      $('cur-api-format').value = cfg.api_format || '';
-      $('cur-proxy').value = cfg.proxy || '';
+      fillModelFields('cur', cfg.model || '', cfg.api_base || '', cfg.api_format || '', cfg.proxy || '', cfg.gpt_options || {});
+      $('cur-thinking').value = THINKING_LABELS[cfg.thinking || ''] !== undefined ? cfg.thinking : '';
       $('cur-api-key').value = '';
       $('cur-api-key').placeholder = cfg.api_key ? ('已保存：' + cfg.api_key + '，留空保持不变') : '未设置 API Key';
     }
@@ -393,29 +519,8 @@
       $('wk-verbose').value = String(cfg.verbose || 0);
     }
 
-    if (force || !isEditing($('tts-form'))) {
-      var engine = $('tts-engine');
-      var engines = (s && s.supported_tts) || [];
-      var currentTts = cfg.tts || 'mi';
-      engine.innerHTML = '';
-      engines.forEach(function (name) {
-        var opt = document.createElement('option');
-        opt.value = name;
-        opt.textContent = name;
-        engine.appendChild(opt);
-      });
-      if (engines.indexOf(currentTts) === -1) {
-        var extra = document.createElement('option');
-        extra.value = currentTts;
-        extra.textContent = currentTts;
-        engine.appendChild(extra);
-      }
-      engine.value = currentTts;
-      $('tts-options').value = JSON.stringify(cfg.tts_options || {}, null, 2);
-      $('tts-volc-ak').value = '';
-      $('tts-volc-sk').value = '';
-      $('tts-volc-ak').placeholder = cfg.volc_access_key ? ('已保存：' + cfg.volc_access_key + '，留空保持不变') : '未配置';
-      $('tts-volc-sk').placeholder = cfg.volc_secret_key ? ('已保存：' + cfg.volc_secret_key + '，留空保持不变') : '未配置';
+    if (force || (!isEditing($('tts-custom-box')) && !isEditing($('tts-mode-row')))) {
+      renderTtsForm(cfg, s);
     }
 
     if (force || !isEditing($('device-form'))) {
@@ -448,6 +553,233 @@
     }
   }
 
+  /* ------------------------------------------------------- model presets */
+
+  function vendorKeys() {
+    return Object.keys(VENDORS);
+  }
+
+  function fillVendorOptions(select) {
+    select.innerHTML = '';
+    vendorKeys().forEach(function (key) {
+      var opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = VENDORS[key].label;
+      select.appendChild(opt);
+    });
+  }
+
+  function detectVendor(fullModel, apiBase) {
+    var model = fullModel || '';
+    var provider = model.indexOf(':') >= 0 ? model.split(':')[0].toLowerCase() : '';
+    var base = (apiBase || '').toLowerCase();
+    if (base.indexOf('dashscope') >= 0) return 'qwen';
+    if (provider === 'doubao') return 'doubao';
+    if (provider === 'deepseek') return 'deepseek';
+    if (provider === 'moonshot') return 'moonshot';
+    if (provider === 'zai') return 'zai';
+    if (provider === 'openai') return 'openai';
+    return 'custom';
+  }
+
+  function applyVendorPreset(prefix, vendorKey, keepModel) {
+    var vendor = VENDORS[vendorKey] || VENDORS.custom;
+    var list = $(prefix + '-model-list');
+    list.innerHTML = '';
+    (vendor.models || []).forEach(function (name) {
+      var opt = document.createElement('option');
+      opt.value = name;
+      list.appendChild(opt);
+    });
+    var modelInput = $(prefix + '-model');
+    modelInput.placeholder = vendor.models.length ? vendor.models[0] : 'provider:model';
+    if (!keepModel) {
+      modelInput.value = '';
+      $(prefix + '-api-base').value = vendor.apiBase;
+      $(prefix + '-api-format').value = vendor.apiFormat;
+    }
+    $(prefix + '-vendor-hint').textContent = vendor.hint || '';
+    if (!keepModel) $(prefix + '-advanced').open = vendorKey === 'custom';
+  }
+
+  function fillModelFields(prefix, fullModel, apiBase, apiFormat, proxy, gptOptions) {
+    var vendorKey = detectVendor(fullModel, apiBase);
+    var vendor = VENDORS[vendorKey];
+    $(prefix + '-vendor').value = vendorKey;
+    applyVendorPreset(prefix, vendorKey, true);
+    var shown = fullModel || '';
+    if (vendorKey !== 'custom' && vendor.provider && shown.toLowerCase().indexOf(vendor.provider + ':') === 0) {
+      shown = shown.slice(vendor.provider.length + 1);
+    }
+    $(prefix + '-model').value = shown;
+    $(prefix + '-api-base').value = apiBase || '';
+    $(prefix + '-api-format').value = apiFormat || '';
+    $(prefix + '-proxy').value = proxy || '';
+    var opts = gptOptions && typeof gptOptions === 'object' ? gptOptions : {};
+    $(prefix + '-gpt-options').value = Object.keys(opts).length ? JSON.stringify(opts, null, 2) : '';
+  }
+
+  function onVendorChange(prefix) {
+    var vendorKey = $(prefix + '-vendor').value;
+    applyVendorPreset(prefix, vendorKey, false);
+  }
+
+  function parseJsonObject(text, label) {
+    var raw = (text || '').trim();
+    if (!raw) return {};
+    var parsed;
+    try { parsed = JSON.parse(raw); } catch (err) { throw new Error(label + ' 不是合法的 JSON'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(label + ' 必须是 JSON 对象');
+    }
+    return parsed;
+  }
+
+  function collectModelPayload(prefix) {
+    var vendorKey = $(prefix + '-vendor').value;
+    var vendor = VENDORS[vendorKey] || VENDORS.custom;
+    var rawModel = $(prefix + '-model').value.trim();
+    if (!rawModel) throw new Error('请填写模型');
+    var fullModel;
+    if (vendorKey === 'custom') {
+      if (rawModel.indexOf(':') === -1) throw new Error('自定义服务商时，模型要写成 provider:model');
+      fullModel = rawModel;
+    } else {
+      var name = rawModel;
+      if (rawModel.indexOf(':') !== -1) name = rawModel.split(':').slice(1).join(':') || rawModel;
+      fullModel = vendor.provider + ':' + name;
+    }
+    return {
+      model: fullModel,
+      api_base: $(prefix + '-api-base').value.trim() || null,
+      api_format: $(prefix + '-api-format').value.trim() || null,
+      proxy: $(prefix + '-proxy').value.trim() || null,
+      gpt_options: parseJsonObject($(prefix + '-gpt-options').value, 'gpt_options'),
+      thinking: $(prefix + '-thinking').value || ''
+    };
+  }
+
+  /* ---------------------------------------------------------- TTS presets */
+
+  function ttsProviderKeys() {
+    return Object.keys(TTS_PROVIDERS);
+  }
+
+  function setTtsMode(mode) {
+    var radios = document.querySelectorAll('input[name="tts-mode"]');
+    for (var i = 0; i < radios.length; i++) {
+      radios[i].checked = radios[i].value === mode;
+      var card = radios[i].closest('.choice-card');
+      if (card) card.classList.toggle('selected', radios[i].checked);
+    }
+    $('tts-custom-box').classList.toggle('hidden', mode !== 'custom');
+  }
+
+  function renderTtsSimpleFields(providerKey, values) {
+    var box = $('tts-simple-fields');
+    box.innerHTML = '';
+    var def = TTS_PROVIDERS[providerKey] || TTS_PROVIDERS.custom;
+    (def.fields || []).forEach(function (field) {
+      var label = document.createElement('label');
+      label.className = 'field';
+      var span = document.createElement('span');
+      span.textContent = field.label;
+      label.appendChild(span);
+      var input = document.createElement('input');
+      input.type = field.secret ? 'password' : 'text';
+      input.setAttribute('data-tts-key', field.key);
+      input.autocomplete = 'new-password';
+      var current = values && values[field.key] !== undefined && values[field.key] !== null ? String(values[field.key]) : '';
+      if (field.secret) {
+        input.value = '';
+        input.placeholder = current ? ('已保存：' + current + '，留空保持不变') : (field.placeholder || '');
+      } else {
+        input.placeholder = field.placeholder || '';
+        input.value = current;
+      }
+      label.appendChild(input);
+      box.appendChild(label);
+    });
+  }
+
+  function renderTtsForm(cfg, status) {
+    var engine = cfg.tts || 'mi';
+    var engines = (status && status.supported_tts) || [];
+    var engineSelect = $('tts-engine');
+    engineSelect.innerHTML = '';
+    engines.forEach(function (name) {
+      if (name === 'mi') return;
+      var opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      engineSelect.appendChild(opt);
+    });
+    if (engine !== 'mi' && engines.indexOf(engine) === -1) {
+      var extra = document.createElement('option');
+      extra.value = engine;
+      extra.textContent = engine;
+      engineSelect.appendChild(extra);
+    }
+    if (engine !== 'mi') engineSelect.value = engine;
+
+    var providerSelect = $('tts-provider');
+    providerSelect.innerHTML = '';
+    ttsProviderKeys().forEach(function (key) {
+      var opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = TTS_PROVIDERS[key].label;
+      providerSelect.appendChild(opt);
+    });
+    var providerKey = 'edge';
+    if (engine !== 'mi') providerKey = TTS_PROVIDERS[engine] && engine !== 'custom' ? engine : 'custom';
+    providerSelect.value = providerKey;
+    var options = cfg.tts_options && typeof cfg.tts_options === 'object' ? cfg.tts_options : {};
+    renderTtsSimpleFields(providerKey, options);
+    $('tts-options').value = JSON.stringify(options, null, 2) === '{}' ? '' : JSON.stringify(options, null, 2);
+    $('tts-provider-hint').textContent = TTS_PROVIDERS[providerKey].hint || '';
+    setTtsMode(engine === 'mi' ? 'mi' : 'custom');
+    $('tts-advanced').open = providerKey === 'custom';
+  }
+
+  function onTtsModeChange() {
+    var checked = document.querySelector('input[name="tts-mode"]:checked');
+    setTtsMode(checked ? checked.value : 'mi');
+  }
+
+  function onTtsProviderChange() {
+    var providerKey = $('tts-provider').value;
+    var def = TTS_PROVIDERS[providerKey] || TTS_PROVIDERS.custom;
+    var current = {};
+    try { current = parseJsonObject($('tts-options').value, 'tts_options'); } catch (err) { current = {}; }
+    renderTtsSimpleFields(providerKey, current);
+    $('tts-provider-hint').textContent = def.hint || '';
+    if (def.engine) {
+      var engineSelect = $('tts-engine');
+      var exists = false;
+      for (var i = 0; i < engineSelect.options.length; i++) {
+        if (engineSelect.options[i].value === def.engine) { exists = true; break; }
+      }
+      if (!exists) {
+        var opt = document.createElement('option');
+        opt.value = def.engine;
+        opt.textContent = def.engine;
+        engineSelect.appendChild(opt);
+      }
+      engineSelect.value = def.engine;
+    }
+    $('tts-advanced').open = providerKey === 'custom';
+  }
+
+  function onTtsEngineChange() {
+    var engine = $('tts-engine').value;
+    var providerKey = TTS_PROVIDERS[engine] && engine !== 'custom' ? engine : 'custom';
+    $('tts-provider').value = providerKey;
+    var current = {};
+    try { current = parseJsonObject($('tts-options').value, 'tts_options'); } catch (err) { current = {}; }
+    renderTtsSimpleFields(providerKey, current);
+    $('tts-provider-hint').textContent = TTS_PROVIDERS[providerKey].hint || '';
+  }
+
   /* ------------------------------------------------------------- providers */
 
   function renderProviders() {
@@ -468,13 +800,16 @@
       item.className = 'provider-item' + (active ? ' active' : '');
       var gptOptions = {};
       try { gptOptions = p.gpt_options || {}; } catch (err) { gptOptions = {}; }
+      var vendorKey = detectVendor(p.model, p.api_base);
+      var thinkingLabel = THINKING_LABELS[p.thinking || ''] || THINKING_LABELS[''];
       item.innerHTML =
         '<div class="provider-head">' +
           '<span class="provider-name">' + esc(p.name) + '</span>' +
           (active ? '<span class="badge active-badge">当前使用</span>' : '') +
-          '<span class="muted small">' + esc(p.model) + '</span>' +
+          '<span class="muted small">' + esc(VENDORS[vendorKey].label) + ' · ' + esc(p.model) + '</span>' +
         '</div>' +
         '<div class="provider-meta">' +
+          '<div><strong>思考模式：</strong>' + esc(thinkingLabel) + '</div>' +
           '<div><strong>API Key：</strong>' + esc(p.api_key || '未设置') + '</div>' +
           '<div><strong>API Base：</strong>' + esc(p.api_base || '默认') + '</div>' +
           '<div><strong>API Format：</strong>' + esc(p.api_format || '默认') + '</div>' +
@@ -499,13 +834,11 @@
   function resetProfileForm() {
     state.editingProfileId = null;
     $('pf-name').value = '';
-    $('pf-model').value = '';
     $('pf-api-key').value = '';
     $('pf-api-key').placeholder = '请输入 API Key';
-    $('pf-api-base').value = '';
-    $('pf-api-format').value = '';
-    $('pf-proxy').value = '';
-    $('pf-gpt-options').value = '';
+    $('pf-thinking').value = '';
+    fillModelFields('pf', '', '', '', '', {});
+    $('pf-advanced').open = false;
     $('btn-save-profile').textContent = '保存配置';
     $('profile-test-result').classList.add('hidden');
     $('profile-form').classList.add('hidden');
@@ -517,13 +850,11 @@
     if (profile) {
       state.editingProfileId = profile.id;
       $('pf-name').value = profile.name || '';
-      $('pf-model').value = profile.model || '';
       $('pf-api-key').value = '';
       $('pf-api-key').placeholder = profile.api_key ? ('已保存：' + profile.api_key + '，留空保持原密钥') : '未设置 API Key，可留空';
-      $('pf-api-base').value = profile.api_base || '';
-      $('pf-api-format').value = profile.api_format || '';
-      $('pf-proxy').value = profile.proxy || '';
-      $('pf-gpt-options').value = JSON.stringify(profile.gpt_options || {}, null, 2);
+      fillModelFields('pf', profile.model || '', profile.api_base || '', profile.api_format || '', profile.proxy || '', profile.gpt_options || {});
+      $('pf-thinking').value = THINKING_LABELS[profile.thinking || ''] !== undefined ? (profile.thinking || '') : '';
+      if (detectVendor(profile.model, profile.api_base) === 'custom') $('pf-advanced').open = true;
       $('btn-save-profile').textContent = '保存修改';
     } else {
       resetProfileForm();
@@ -532,42 +863,24 @@
     $('profile-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  function parseGptOptions() {
-    var raw = $('pf-gpt-options').value.trim();
-    if (!raw) return {};
-    var parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch (err) {
-      throw new Error('gpt_options 不是合法的 JSON');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('gpt_options 必须是 JSON 对象');
-    }
-    return parsed;
-  }
-
   function buildProfilePayload(forTest) {
+    var name = $('pf-name').value.trim();
     var model = $('pf-model').value.trim();
-    if (!forTest || model) {
-      if (!model) throw new Error('请填写模型（provider:model）');
+    if (!forTest) {
+      if (!name) throw new Error('请填写配置名称');
     }
+    if (!forTest || model) {
+      if (!model) throw new Error('请填写模型');
+    }
+    var payload = collectModelPayload('pf');
+    payload.name = name || '未命名配置';
     var apiKey = $('pf-api-key').value.trim();
-    var payload = {
-      name: $('pf-name').value.trim() || '未命名配置',
-      model: model,
-      api_base: $('pf-api-base').value.trim() || null,
-      api_format: $('pf-api-format').value.trim() || null,
-      proxy: $('pf-proxy').value.trim() || null,
-      gpt_options: parseGptOptions()
-    };
-    if (model) payload.model = model;
     if (apiKey) {
       payload.api_key = apiKey;
-    } else if (!state.editingProfileId) {
+    } else if (!state.editingProfileId && !forTest) {
       payload.api_key = '';
     }
-    if (state.editingProfileId) payload.id = state.editingProfileId;
+    if (state.editingProfileId && !forTest) payload.id = state.editingProfileId;
     return payload;
   }
 
@@ -676,25 +989,54 @@
   async function onSaveCurrentModel(event) {
     event.preventDefault();
     var button = $('btn-save-current');
-    var payload = {
-      model: $('cur-model').value.trim(),
-      api_base: $('cur-api-base').value.trim() || null,
-      api_format: $('cur-api-format').value.trim() || null,
-      proxy: $('cur-proxy').value.trim() || null
-    };
+    var payload;
+    try {
+      payload = collectModelPayload('cur');
+    } catch (err) {
+      toast(err.message, 'err');
+      return;
+    }
     var key = $('cur-api-key').value.trim();
     if (key) payload.api_key = key;
-    if (!payload.model) { toast('请填写模型', 'err'); return; }
     setBusy(button, true);
     try {
       await api('/api/config', { method: 'PATCH', body: payload });
       $('cur-api-key').value = '';
-      toast('模型已切换并保存');
+      toast('模型已保存并切换');
       await refreshConfigAndStatus();
       await refreshSession();
     } catch (err) {
       if (!err.handled) toast(err.message, 'err');
     } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function onTestCurrent() {
+    var button = $('btn-test-current');
+    var box = $('cur-test-result');
+    box.classList.add('hidden');
+    var payload;
+    try {
+      payload = collectModelPayload('cur');
+    } catch (err) {
+      toast(err.message, 'err');
+      return;
+    }
+    var key = $('cur-api-key').value.trim();
+    if (key) payload.api_key = key;
+    setBusy(button, true);
+    try {
+      var result = await api('/api/providers/test', { method: 'POST', body: payload });
+      box.className = 'answer-box ok';
+      box.textContent = '连接成功，耗时 ' + result.latency_ms + ' ms，回复：' + (result.reply || '(空)');
+    } catch (err) {
+      if (!err.handled) {
+        box.className = 'answer-box err';
+        box.textContent = '测试失败：' + err.message;
+      }
+    } finally {
+      box.classList.remove('hidden');
       setBusy(button, false);
     }
   }
@@ -750,31 +1092,38 @@
     }
   }
 
-  async function onSaveTts(event) {
-    event.preventDefault();
+  async function onSaveTts() {
     var button = $('btn-save-tts');
-    var options;
-    try {
-      options = JSON.parse($('tts-options').value.trim() || '{}');
-    } catch (err) {
-      toast('tts_options 不是合法的 JSON', 'err');
-      return;
+    var checked = document.querySelector('input[name="tts-mode"]:checked');
+    if (!checked) { toast('请选择语音播报方式', 'err'); return; }
+    var payload;
+    if (checked.value === 'mi') {
+      payload = { tts: 'mi' };
+    } else {
+      var providerKey = $('tts-provider').value;
+      var def = TTS_PROVIDERS[providerKey] || TTS_PROVIDERS.custom;
+      var engine = providerKey === 'custom' ? $('tts-engine').value : def.engine;
+      if (!engine || engine === 'mi') { toast('请选择 TTS 服务商', 'err'); return; }
+      var options;
+      try {
+        options = parseJsonObject($('tts-options').value, 'tts_options');
+      } catch (err) {
+        toast(err.message, 'err');
+        return;
+      }
+      options = Object.assign({}, options);
+      var inputs = $('tts-simple-fields').querySelectorAll('input[data-tts-key]');
+      for (var i = 0; i < inputs.length; i++) {
+        var key = inputs[i].getAttribute('data-tts-key');
+        var value = inputs[i].value.trim();
+        if (value) options[key] = value;
+      }
+      payload = { tts: engine, tts_options: options };
     }
-    if (!options || typeof options !== 'object' || Array.isArray(options)) {
-      toast('tts_options 必须是 JSON 对象', 'err');
-      return;
-    }
-    var payload = { tts: $('tts-engine').value, tts_options: options };
-    var ak = $('tts-volc-ak').value.trim();
-    var sk = $('tts-volc-sk').value.trim();
-    if (ak) payload.volc_access_key = ak;
-    if (sk) payload.volc_secret_key = sk;
     setBusy(button, true);
     try {
       var result = await api('/api/config', { method: 'PATCH', body: payload });
-      $('tts-volc-ak').value = '';
-      $('tts-volc-sk').value = '';
-      toast('TTS 配置已保存并切换');
+      toast('TTS 设置已保存并立即生效');
       if (result && result.warnings && result.warnings.length) {
         toast(result.warnings.join('；'), 'err');
       }
@@ -1093,6 +1442,182 @@
     }
   }
 
+  /* ---------------------------------------------------------- 小米扫码登录 */
+
+  function stopQrPolling() {
+    if (state.qrTimer) {
+      clearInterval(state.qrTimer);
+      state.qrTimer = null;
+    }
+  }
+
+  function startQrPolling() {
+    stopQrPolling();
+    state.qrTimer = setInterval(refreshQrState, 1500);
+  }
+
+  async function refreshQrState() {
+    try {
+      var qr = await api('/api/account/qr');
+      handleQrState(qr);
+    } catch (err) { /* transient polling errors are ignored */ }
+  }
+
+  function handleQrState(qr) {
+    var prev = state.qr || {};
+    state.qr = qr || { status: 'idle' };
+    var active = ['starting', 'pending', 'confirming'].indexOf(state.qr.status) !== -1;
+    if (active) {
+      if (!state.qrTimer) startQrPolling();
+    } else {
+      stopQrPolling();
+    }
+    if (prev.status !== state.qr.status) {
+      if (state.qr.status === 'success') {
+        toast(state.qr.message || '扫码登录成功', 'ok');
+        refreshAll(true);
+      } else if (state.qr.status === 'failed' || state.qr.status === 'expired') {
+        toast(state.qr.message || '扫码登录失败', 'err');
+      }
+    }
+    renderMiLogin();
+  }
+
+  function renderMiLogin() {
+    var s = state.status;
+    if (!s) return;
+    var auth = s.auth || {};
+    var token = s.token || {};
+    var loggedIn = !!s.logged_in;
+    var configured = !!token.configured;
+    var qr = state.qr || { status: 'idle' };
+    var qrActive = ['starting', 'pending', 'confirming'].indexOf(qr.status) !== -1;
+
+    var badge = $('mi-login-badge');
+    if (loggedIn) {
+      badge.textContent = '已登录';
+      badge.className = 'badge';
+    } else if (auth.reauth_required || token.reauth_required) {
+      badge.textContent = '登录已失效';
+      badge.className = 'badge paused';
+    } else {
+      badge.textContent = '未登录';
+      badge.className = 'badge muted-badge';
+    }
+
+    if (loggedIn) {
+      $('mi-login-state').textContent = '已登录' + (auth.can_auto_renew ? ' · 可自动续期' : '') + (token.encrypted ? ' · 凭证已加密' : '');
+    } else if (configured) {
+      $('mi-login-state').textContent = '有旧凭证但当前未登录，请重新扫码';
+    } else {
+      $('mi-login-state').textContent = '未登录，请点击“扫码登录”';
+    }
+
+    $('device-summary').classList.toggle('hidden', !loggedIn);
+    $('device-form-wrap').classList.toggle('hidden', loggedIn);
+    if (loggedIn) {
+      $('dev-sum-model').textContent = s.hardware || '未识别（可等待几秒后刷新）';
+      $('dev-sum-did').textContent = s.mi_did || '-';
+      $('dev-sum-account').textContent = auth.account || '-';
+    }
+
+    var info = '每 ' + (auth.refresh_interval_hours || 6) + ' 小时自动续期';
+    if (qrActive) info = '扫码流程进行中…';
+    if (auth.last_refresh_error) info = '上次续期失败：' + auth.last_refresh_error;
+    $('mi-refresh-info').textContent = info;
+    $('mi-refresh-at').textContent = auth.last_refresh_at
+      ? fmtTime(auth.last_refresh_at)
+      : (token.updated_at ? fmtTime(token.updated_at) : '-');
+
+    $('btn-mi-qr').textContent = loggedIn || configured ? '重新扫码' : '扫码登录';
+    $('btn-mi-refresh').classList.toggle('hidden', !configured || qrActive);
+    $('btn-mi-logout').classList.toggle('hidden', !(loggedIn || configured));
+    $('btn-mi-cancel').classList.toggle('hidden', !qrActive);
+
+    var box = $('mi-qr-box');
+    if (qrActive || qr.status === 'failed' || qr.status === 'expired') {
+      box.classList.remove('hidden');
+      var img = $('mi-qr-img');
+      if (qr.qr) {
+        img.src = qr.qr;
+        img.classList.remove('hidden');
+      } else {
+        img.removeAttribute('src');
+        img.classList.add('hidden');
+      }
+      var statusText = qr.message || '';
+      if (qr.status === 'pending' && qr.expires_in) statusText += '（剩余 ' + qr.expires_in + ' 秒）';
+      $('mi-qr-status').textContent = statusText;
+      $('mi-qr-status').className = 'small' + ((qr.status === 'failed' || qr.status === 'expired') ? ' text-danger' : '');
+      $('mi-qr-tips').textContent = qr.tips || '';
+    } else {
+      box.classList.add('hidden');
+    }
+  }
+
+  async function onMiQrClick() {
+    var button = $('btn-mi-qr');
+    setBusy(button, true);
+    try {
+      var qr = await api('/api/account/qr', { method: 'POST', body: {} });
+      handleQrState(qr);
+      if (qr && ['pending', 'starting', 'confirming'].indexOf(qr.status) !== -1) startQrPolling();
+    } catch (err) {
+      if (!err.handled) toast(err.message, 'err');
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function onMiQrCancel() {
+    var button = $('btn-mi-cancel');
+    setBusy(button, true);
+    try {
+      var qr = await api('/api/account/qr', { method: 'DELETE' });
+      handleQrState(qr);
+      toast('已取消扫码');
+    } catch (err) {
+      if (!err.handled) toast(err.message, 'err');
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function onMiRefresh() {
+    var button = $('btn-mi-refresh');
+    setBusy(button, true);
+    try {
+      await api('/api/account/refresh', { method: 'POST', body: {} });
+      toast('小米登录已续期', 'ok');
+      await refreshStatus();
+    } catch (err) {
+      if (!err.handled) toast(err.message, 'err');
+      await refreshStatus();
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function onMiLogout() {
+    if (!window.confirm('确定退出小米账号登录吗？本地保存的 token 和账号密码都会被清除。')) return;
+    var button = $('btn-mi-logout');
+    setBusy(button, true);
+    try {
+      var result = await api('/api/account/logout', { method: 'POST', body: {} });
+      if (result && result.status) state.status = result.status;
+      if (result && result.config) state.config = result.config;
+      state.qr = null;
+      stopQrPolling();
+      renderStatus();
+      fillConfigForms(true);
+      toast('已退出小米账号登录');
+    } catch (err) {
+      if (!err.handled) toast(err.message, 'err');
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
   /* ----------------------------------------------------------- SSE & logs */
 
   function appendLog(entry) {
@@ -1174,6 +1699,18 @@
       refreshStatus();
       return;
     }
+    if (type === 'qr_login') {
+      handleQrState(data);
+      return;
+    }
+    if (type === 'token_refreshed' || type === 'token_refresh') {
+      refreshStatus();
+      return;
+    }
+    if (type === 'account_logout') {
+      refreshAll(true);
+      return;
+    }
     if (type === 'config' || type === 'providers' || type === 'reload' || type === 'session_cleared' || type === 'password_changed') {
       refreshAll(true);
     }
@@ -1204,6 +1741,8 @@
     }
     if (name === 'chat') refreshSession();
     if (name === 'models') { renderProviders(); }
+    if (name === 'system') { refreshQrState(); refreshStatus(); }
+    if (name === 'tts' && state.config) { renderTtsForm(state.config, state.status); }
   }
 
   /* ------------------------------------------------------------------ init */
@@ -1233,12 +1772,26 @@
     $('btn-cancel-profile').addEventListener('click', resetProfileForm);
     $('providers-list').addEventListener('click', onProviderAction);
 
+    $('cur-vendor').addEventListener('change', function () { onVendorChange('cur'); });
+    $('pf-vendor').addEventListener('change', function () { onVendorChange('pf'); });
     $('current-model-form').addEventListener('submit', onSaveCurrentModel);
+    $('btn-test-current').addEventListener('click', onTestCurrent);
     $('btn-clear-cur-key').addEventListener('click', onClearCurrentKey);
 
     $('wake-form').addEventListener('submit', onSaveWake);
-    $('tts-form').addEventListener('submit', onSaveTts);
+    $('btn-save-tts').addEventListener('click', onSaveTts);
+    var ttsRadios = document.querySelectorAll('input[name="tts-mode"]');
+    for (var r = 0; r < ttsRadios.length; r++) {
+      ttsRadios[r].addEventListener('change', onTtsModeChange);
+    }
+    $('tts-provider').addEventListener('change', onTtsProviderChange);
+    $('tts-engine').addEventListener('change', onTtsEngineChange);
     $('btn-say').addEventListener('click', onSay);
+
+    $('btn-mi-qr').addEventListener('click', onMiQrClick);
+    $('btn-mi-cancel').addEventListener('click', onMiQrCancel);
+    $('btn-mi-refresh').addEventListener('click', onMiRefresh);
+    $('btn-mi-logout').addEventListener('click', onMiLogout);
     $('btn-clear-session').addEventListener('click', onClearSession);
 
     $('device-form').addEventListener('submit', onSaveDevice);
@@ -1258,6 +1811,8 @@
   }
 
   async function boot() {
+    fillVendorOptions($('cur-vendor'));
+    fillVendorOptions($('pf-vendor'));
     bindEvents();
     try {
       var info = await api('/api/auth/status');

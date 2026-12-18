@@ -224,10 +224,12 @@ async def _on_startup(app: web.Application) -> None:
     runtime: RuntimeState = app[RUNTIME_KEY]
     runtime.attach_loop(asyncio.get_running_loop())
     runtime.start_log_capture()
+    await runtime.start_background()
 
 
 async def _on_cleanup(app: web.Application) -> None:
     runtime: RuntimeState = app[RUNTIME_KEY]
+    await runtime.stop_background()
     runtime.stop_log_capture()
 
 

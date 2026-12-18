@@ -242,6 +242,26 @@ async def tts_say(request: web.Request) -> web.Response:
     return ok(result)
 
 
+async def account_qr_state(request: web.Request) -> web.Response:
+    return ok(await _runtime(request).qr_login_state())
+
+
+async def account_qr_start(request: web.Request) -> web.Response:
+    return ok(await _runtime(request).start_qr_login())
+
+
+async def account_qr_cancel(request: web.Request) -> web.Response:
+    return ok(await _runtime(request).cancel_qr_login())
+
+
+async def account_refresh(request: web.Request) -> web.Response:
+    return ok(await _runtime(request).refresh_login(manual=True))
+
+
+async def account_logout(request: web.Request) -> web.Response:
+    return ok(await _runtime(request).logout_mi_account())
+
+
 async def session_get(request: web.Request) -> web.Response:
     runtime = _runtime(request)
     bot = runtime.miboy
@@ -359,6 +379,11 @@ def setup_routes(app: web.Application) -> None:
     app.router.add_post("/api/runtime/reload", runtime_reload)
     app.router.add_post("/api/ask", manual_ask)
     app.router.add_post("/api/tts/say", tts_say)
+    app.router.add_get("/api/account/qr", account_qr_state)
+    app.router.add_post("/api/account/qr", account_qr_start)
+    app.router.add_delete("/api/account/qr", account_qr_cancel)
+    app.router.add_post("/api/account/refresh", account_refresh)
+    app.router.add_post("/api/account/logout", account_logout)
     app.router.add_get("/api/session", session_get)
     app.router.add_delete("/api/session", session_delete)
     app.router.add_get("/api/events", events)
