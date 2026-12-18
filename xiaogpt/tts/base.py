@@ -43,3 +43,6 @@ class TTS(abc.ABC):
     async def synthesize(self, lang: str, text_stream: AsyncIterator[str]) -> None:
         """Synthesize speech from a stream of text."""
         raise NotImplementedError
+
+    def close(self) -> None:
+        """Release any resources (HTTP server, temp files) held by this TTS."""

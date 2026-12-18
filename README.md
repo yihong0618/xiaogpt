@@ -124,6 +124,40 @@ gpt_options:
 
 可用参数见 [Republic ChatOptions](https://getrepublic.org/reference/provider-api/)，服务特有的参数可以放到 `extra_body` 中。对于豆包、DeepSeek 等思考模型，设置 `reasoning_effort: none` 可以关闭深度思考，降低语音回复的延迟。
 
+## Web 管理中心与敏感信息加密
+
+xiaogpt 启动时会同时启动一个同进程的 Web 管理中心（原生零构建前端，无外部 CDN 依赖），默认只监听本机 `http://127.0.0.1:9528/`，可用于：
+
+- 管理模型 API 与多个模型配置档案（新建、编辑、测试连接、一键切换，热生效）
+- 暂停/恢复对话接管、重载配置、手动试问、清空会话上下文、查看最近问答
+- 自定义唤醒词、提示词、持续对话口令、流式/静音与日志级别
+- 切换 TTS 引擎与参数、试听播报、重连小米账号、获取设备列表
+- 修改 Web 监听地址/端口、管理员密码、导出脱敏配置、恢复备份、实时日志（SSE）
+
+### 管理员密码
+
+默认监听 `127.0.0.1` 且未配置密码时，首次启动会在控制台打印一个仅本次进程有效的临时随机密码（不会写入磁盘），登录后请在「系统与安全」中修改为固定密码。设置固定密码也可以直接运行：
+
+```shell
+xiaogpt --config xiao_config.yaml --set-web-password
+```
+
+该命令只把 scrypt 哈希写入 `config.yaml` 的 `web.password_hash`，不保存明文。监听非回环地址（如 `0.0.0.0`）前必须配置密码，可通过 `web.password_hash`、环境变量 `XIAOGPT_WEB_PASSWORD` 或 `--web-host 0.0.0.0` 配合已有密码使用；否则 Web 服务会拒绝启动，核心小爱接管仍会运行。常用参数：
+
+- `--web-host` / `--web-port`：临时覆盖监听地址和端口（默认 `127.0.0.1:9528`；`9527` 仍是 TTS 音频服务端口）
+- `--no-web`：本次运行禁用 Web 管理中心（也可在配置里设置 `web.enabled: false`）
+- 环境变量 `XIAOGPT_WEB_HOST`、`XIAOGPT_WEB_PORT`、`XIAOGPT_WEB_PASSWORD`
+
+### 敏感信息不落明文
+
+- 主密钥保存在独立文件（默认 `~/.xiaogpt/.xiaogpt.key` 或 `XIAOGPT_KEY_FILE`；若通过 `--config` 指定配置文件，则使用同目录的 `.xiaogpt.key`）。Windows 上使用系统 DPAPI 加密该密钥文件，POSIX 上权限收紧为 `0600`。也可用环境变量 `XIAOGPT_MASTER_KEY` 直接提供密钥（适合容器 Secret）。
+- `config.yaml` 只保存非敏感配置；`api_key`、`password`、`cookie`、`volc_access_key`、`volc_secret_key`、`providers[*].api_key` 以及 `tts_options`/`gpt_options` 中的密钥类字段（如 `access_token`、`secret_key`）会自动拆分到同目录的 `secrets.yaml`，以 `enc:v1:` 开头的 Fernet 密文保存。
+- 小米登录 token（默认 `~/.mi.token`，或 `XIAOGPT_MI_TOKEN_PATH`）同样整体加密保存。旧版明文 `config.yaml`/`.mi.token` 会在首次读取时自动改写为密文，旧配置文件保留 `.bak` 备份。
+- Web 接口只返回 `****xxxx` 形式的脱敏回显；编辑时留空或原样回传掩码不会覆盖真实密钥。错误信息、接口返回与运行日志都会做脱敏；导出的配置不包含任何密钥、Cookie、密码或 Token。
+- 密码使用 scrypt 加盐哈希；登录失败按客户端地址限流；会话为内存会话并设置 `HttpOnly`、`SameSite=Strict` Cookie；所有写请求校验 CSRF 双提交 Cookie、自定义请求头和 Origin；响应带严格 CSP 等安全头。
+
+> 注意：主密钥文件（以及 `secrets.yaml`）需要妥善保管并纳入备份；丢失或更换主密钥后，已有密文无法解密。更换主密钥前请先在 Web 中重新录入密钥或删除 `secrets.yaml` 后重新配置。
+
 ## 配置项说明
 
 | 参数                  | 说明                                                                    | 默认值                                           |
@@ -152,6 +186,9 @@ gpt_options:
 | tts_options           | TTS 参数字典，参考 [tetos](https://github.com/frostming/tetos) 获取可用参数 | `{}`                                         |
 | volc_access_key       | 火山引擎 TTS 的 access key，请在[这里](https://console.volcengine.com/iam/keymanage/)获取 |                                |
 | volc_secret_key       | 火山引擎 TTS 的 secret key                                              |                                                  |
+| web                   | Web 管理中心设置：`enabled`、`host`（默认 `127.0.0.1`）、`port`（默认 `9528`）、`password_hash` | 见 `xiao_config.yaml.example`                    |
+| providers             | 模型配置档案列表，通常由 Web 管理中心维护                               | `[]`                                             |
+| active_provider       | 当前启用的模型配置档案 id                                               | 空                                               |
 
 ## 注意
 
@@ -182,7 +219,7 @@ gpt_options:
 
 X86/ARM Docker Image: `yihong0618/xiaogpt`
 
-容器设置了 `XIAOGPT_MI_TOKEN_PATH=/config/.mi.token`，登录 token 会保存到 `/config/.mi.token`。请把宿主机上可写的目录挂载到 `/config`，并保持下面示例中的 `-v <your-config-dir>:/config`；已有 token 请先复制到 `<your-config-dir>/.mi.token`。首次登录或 passToken 失效后可能需要验证码，可先用 `-it` 在前台运行一次，按提示输入验证码，token 保存后再正常运行：
+容器设置了 `XIAOGPT_MI_TOKEN_PATH=/config/.mi.token`，登录 token 会保存到 `/config/.mi.token`（加密保存），主密钥与配置文件也位于 `/config` 持久化目录。请把宿主机上可写的目录挂载到 `/config`，并保持下面示例中的 `-v <your-config-dir>:/config`；已有明文 token 请先复制到 `<your-config-dir>/.mi.token`，启动后会自动加密改写。首次登录或 passToken 失效后可能需要验证码，可先用 `-it` 在前台运行一次，按提示输入验证码，token 保存后再正常运行：
 
 ```shell
 docker run -it --rm -v <your-config-dir>:/config -e OPENAI_API_KEY=<your-openapi-key> yihong0618/xiaogpt <命令行参数>
@@ -204,6 +241,14 @@ xiaogpt 的配置文件可通过指定 volume /config，以及指定参数--conf
 
 ```shell
 docker run -v <your-config-dir>:/config yihong0618/xiaogpt --config=/config/config.yaml
+```
+
+Web 管理中心（容器内默认监听 `0.0.0.0:9528`，必须提供管理员密码才会启动；推荐宿主机端口只绑定本机回环，通过 SSH 隧道访问）：
+
+```shell
+docker run -d -p 127.0.0.1:9528:9528 -v <your-config-dir>:/config \
+  -e XIAOGPT_WEB_PASSWORD=<your-strong-password> \
+  yihong0618/xiaogpt --config=/config/config.yaml
 ```
 
 ### 网络使用 host 模型

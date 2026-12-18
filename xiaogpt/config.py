@@ -85,6 +85,11 @@ class Config:
     ] = "mi"
     tts_options: dict[str, Any] = field(default_factory=dict)
     gpt_options: dict[str, Any] = field(default_factory=dict)
+    # Named model configurations managed by the Web UI.
+    providers: list[dict[str, Any]] = field(default_factory=list)
+    active_provider: str = ""
+    # Web management center settings (non-secret; password is stored hashed).
+    web: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.proxy:

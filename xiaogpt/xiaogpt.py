@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import functools
 import json
 import logging
 import os
 import re
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator, Callable, Optional
 
 import miservice
 from aiohttp import ClientSession, ClientTimeout
@@ -28,6 +30,8 @@ from xiaogpt.config import (
     WAKEUP_KEYWORD,
     Config,
 )
+from xiaogpt.config_store import mask_secrets_in_dict, to_plain
+from xiaogpt.security import EncryptedMiTokenStore, SecretCipher
 from xiaogpt.tts import TTS, MiTTS, TetosFileTTS
 from xiaogpt.tts.live import TetosLiveTTS
 from xiaogpt.utils import detect_language, parse_cookie_string
@@ -92,37 +96,78 @@ class MiAccount(miservice.MiAccount):
 
 
 class MiGPT:
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, cipher: Optional[SecretCipher] = None):
         self.config = config
 
         self.mi_token_home = Path(
             os.getenv("XIAOGPT_MI_TOKEN_PATH", Path.home() / ".mi.token")
         )
+        if cipher is None:
+            cipher = SecretCipher()
+        self.cipher = cipher
         self.last_timestamp = int(time.time() * 1000)  # timestamp last call mi speaker
         self.cookie_jar = None
         self.device_id = ""
         self.mina_service = None
         self.miio_service = None
         self.in_conversation = False
+        self.paused = False
+        self.started_at = time.time()
+        self.last_poll_at: Optional[float] = None
+        self.last_error: Optional[str] = None
+        self.last_qa: Optional[dict] = None
+        self.recent_qa: deque[dict] = deque(maxlen=50)
+        self._listeners: list[Callable[[str, dict], None]] = []
         self.polling_event = asyncio.Event()
         self.last_record = asyncio.Queue(1)
         # setup logger
         self.log = logging.getLogger("xiaogpt")
         self.log.setLevel(logging.DEBUG if config.verbose else logging.INFO)
         self.log.addHandler(RichHandler())
-        self.log.debug(config)
+        self.log.debug(mask_secrets_in_dict(to_plain(config)))
         self.mi_session = ClientSession()
+
+    # -- runtime control hooks used by the Web management center -----------
+    def add_listener(self, callback: Callable[[str, dict], None]) -> None:
+        self._listeners.append(callback)
+
+    def _emit(self, event: str, **data: Any) -> None:
+        for callback in list(self._listeners):
+            try:
+                callback(event, data)
+            except Exception:  # pragma: no cover - listener must never break runtime
+                self.log.exception("Runtime event listener failed")
+
+    def pause(self) -> None:
+        if not self.paused:
+            self.paused = True
+            self._emit("pause")
+
+    def resume(self) -> None:
+        if self.paused:
+            self.paused = False
+            self._emit("resume")
 
     async def close(self):
         if "chatbot" in self.__dict__:
             await self.chatbot.close()
+        await self._close_tts()
         await self.mi_session.close()
+
+    async def _close_tts(self) -> None:
+        tts = self.__dict__.pop("tts", None)
+        if tts is not None:
+            try:
+                tts.close()
+            except Exception:  # pragma: no cover - best effort cleanup
+                self.log.exception("Error closing TTS")
 
     async def poll_latest_ask(self):
         async with ClientSession() as session:
             session._cookie_jar = self.cookie_jar
             log_polling = int(self.config.verbose) > 1
             while True:
+                self.last_poll_at = time.time()
                 if log_polling:
                     self.log.debug(
                         "Listening new message, timestamp: %s", self.last_timestamp
@@ -163,7 +208,7 @@ class MiGPT:
             self.mi_session,
             self.config.account,
             self.config.password,
-            str(self.mi_token_home),
+            EncryptedMiTokenStore(str(self.mi_token_home), self.cipher),
         )
         # MiService loads persisted tokens on first request and reauthenticates
         # only when they are missing or rejected by the service.
@@ -247,7 +292,7 @@ class MiGPT:
         return data
 
     def need_ask_gpt(self, record):
-        if not record:
+        if not record or self.paused:
             return False
         query = record.get("query", "")
         return (
@@ -281,6 +326,7 @@ class MiGPT:
                     timeout=timeout,
                 )
             except Exception as e:
+                self.last_error = f"get latest ask from xiaoai: {e}"
                 self.log.warning(
                     "Execption when get latest ask from xiaoai: %s", str(e)
                 )
@@ -333,12 +379,80 @@ class MiGPT:
 
     @functools.cached_property
     def tts(self) -> TTS:
+        return self._create_tts()
+
+    def _create_tts(self) -> TTS:
         if self.config.tts == "mi":
             return MiTTS(self.mina_service, self.device_id, self.config)
         elif self.config.tts == "fish":
             return TetosLiveTTS(self.mina_service, self.device_id, self.config)
         else:
             return TetosFileTTS(self.mina_service, self.device_id, self.config)
+
+    async def reload_tts(self, previous: Optional[tuple[str, dict]] = None) -> TTS:
+        """Rebuild the TTS backend, rolling back to ``previous`` on failure."""
+        old = self.__dict__.pop("tts", None)
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                self.log.exception("Error closing old TTS")
+        try:
+            new_tts = self.__dict__["tts"] = self._create_tts()
+            return new_tts
+        except Exception:
+            if previous is not None:
+                self.config.tts, self.config.tts_options = previous[0], copy.deepcopy(
+                    previous[1]
+                )
+                try:
+                    self.__dict__["tts"] = self._create_tts()
+                except Exception:
+                    self.__dict__.pop("tts", None)
+                    self.log.exception("Could not restore previous TTS")
+            raise
+
+    async def reload_chatbot(self) -> Chatbot:
+        """Build a new Chatbot with current config and swap it in atomically."""
+        new_bot = Chatbot(self.config)
+        old_bot = self.__dict__.get("chatbot")
+        self.__dict__["chatbot"] = new_bot
+        if old_bot is not None:
+            try:
+                await old_bot.close()
+            except Exception:
+                self.log.exception("Error closing old chatbot")
+        return new_bot
+
+    def clear_history(self) -> None:
+        if "chatbot" in self.__dict__:
+            self.chatbot.history.clear()
+
+    async def manual_ask(self, query: str) -> str:
+        """One-off question using a throwaway Chatbot (does not touch history)."""
+        bot = Chatbot(self.config)
+        try:
+            answer = await bot.ask(query, **self.config.gpt_options)
+            return answer or ""
+        finally:
+            try:
+                await bot.close()
+            except Exception:
+                pass
+
+    async def speak_text(self, text: str) -> None:
+        """Synthesize and play arbitrary text immediately through current TTS."""
+        lang = detect_language(text) + "-"
+
+        async def one_chunk() -> AsyncIterator[str]:
+            yield text
+
+        await self.tts.synthesize(lang, one_chunk())
+
+    async def reconnect(self) -> None:
+        self.last_error = None
+        await self.init_all_data(refresh_token=True)
+        self._emit("reconnected")
 
     async def wait_for_tts_finish(self):
         while True:
@@ -424,10 +538,14 @@ class MiGPT:
             new_record = await self.last_record.get()
             self.polling_event.clear()  # stop polling when processing the question
             query = new_record.get("query", "").strip()
+            if self.paused:
+                self.log.debug("Takeover paused; ignoring query: %s", query)
+                continue
             if query == self.config.start_conversation:
                 if not self.in_conversation:
                     print("开始对话")
                     self.in_conversation = True
+                    self._emit("in_conversation", value=True)
                     await self.wakeup_xiaoai()
                 await self.stop_if_xiaoai_is_playing()
                 continue
@@ -435,6 +553,7 @@ class MiGPT:
                 if self.in_conversation:
                     print("结束对话")
                     self.in_conversation = False
+                    self._emit("in_conversation", value=False)
                 await self.stop_if_xiaoai_is_playing()
                 continue
 
@@ -467,12 +586,31 @@ class MiGPT:
             except IndexError:
                 print("小爱没回")
             print(f"以下是 {self.chatbot.name} 的回答：", end="")
+            started = time.perf_counter()
+            answer_parts: list[str] = []
+
+            async def _tee(source: AsyncIterator[str]) -> AsyncIterator[str]:
+                async for chunk in source:
+                    answer_parts.append(chunk)
+                    yield chunk
+
             try:
-                await self.speak(self.ask_gpt(query))
+                await self.speak(_tee(self.ask_gpt(query)))
             except Exception as e:
+                self.last_error = f"ask failed: {e}"
+                self._emit("error", message=self.last_error)
                 print(f"{self.chatbot.name} 回答出错 {str(e)}")
             else:
                 print("回答完毕")
+                entry = {
+                    "time": time.time(),
+                    "query": query,
+                    "answer": "".join(answer_parts),
+                    "elapsed": round(time.perf_counter() - started, 2),
+                }
+                self.last_qa = entry
+                self.recent_qa.append(entry)
+                self._emit("qa", **entry)
             if self.in_conversation:
                 print(f"继续对话，或用 `{self.config.end_conversation}` 结束对话")
                 await self.wakeup_xiaoai()

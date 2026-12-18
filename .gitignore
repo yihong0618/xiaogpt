@@ -139,3 +139,13 @@ config/
 nohup.out
 xiao_config.yaml
 .DS_Store
+
+# ---- xiaogpt 本地配置与密钥（严禁提交） ----
+config.yaml
+secrets.yaml
+.xiaogpt.key
+*.xiaogpt.key
+.mi.token
+*.secret-key
+*.yaml.bak
+*.yml.bak
