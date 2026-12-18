@@ -33,8 +33,6 @@ class MiMoTTS(TetosFileTTS):
     def __init__(self, mina_service: MiNAService, device_id: str, config: Config) -> None:
         # Skip TetosFileTTS.__init__ because MiMo is not a tetos provider.
         TTS.__init__(self, mina_service, device_id, config)
-        self.dirname = tempfile.TemporaryDirectory(prefix="xiaogpt-mimo-")
-        self._start_http_server()
         options = config.tts_options if isinstance(config.tts_options, dict) else {}
         self.api_key = str(options.get("api_key") or "").strip()
         if not self.api_key:
@@ -47,6 +45,10 @@ class MiMoTTS(TetosFileTTS):
             or options.get("prompt")
             or ""
         ).strip()
+        if self.model == "mimo-v2.5-tts-voicedesign" and not self.style:
+            raise ValueError("音色设计模型（voicedesign）需要填写风格描述 style")
+        self.dirname = tempfile.TemporaryDirectory(prefix="xiaogpt-mimo-")
+        self._start_http_server()
         self.api_base = str(
             options.get("api_base") or DEFAULT_MIMO_API_BASE
         ).strip()
@@ -60,14 +62,16 @@ class MiMoTTS(TetosFileTTS):
         if self.style:
             messages.append({"role": "user", "content": self.style})
         messages.append({"role": "assistant", "content": text})
+        audio_opts = {"format": "wav"}
+        if self.model != "mimo-v2.5-tts-voicedesign":
+            audio_opts["voice"] = self.voice
         payload = {
             "model": self.model,
             "messages": messages,
-            "audio": {"format": "wav", "voice": self.voice},
+            "audio": audio_opts,
         }
         headers = {
             "api-key": self.api_key,
-            "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
         timeout = aiohttp.ClientTimeout(total=self.timeout)

@@ -440,9 +440,21 @@ class RuntimeState:
             return
         active = providers[active_idx]
         limit = int(active.get("token_limit") or 0)
-        if limit <= 0:
-            return
-        if self._model_usage_total(active.get("model", "")) < limit:
+        if limit <= 0 or self._model_usage_total(active.get("model", "")) < limit:
+            # The active profile is usable again (limit raised / cleared).
+            if getattr(bot, "paused", False) and getattr(
+                bot, "pause_reason", None
+            ) == "profile_quota":
+                bot.paused = False
+                bot.pause_reason = None
+                bot.last_error = None
+                emit = getattr(bot, "_emit", None)
+                if callable(emit):
+                    emit("resume", reason="quota_reset")
+                    try:
+                        emit("quota", **bot.usage_status())
+                    except Exception:
+                        pass
             return
         async with self._lock:
             providers = list(getattr(cfg, "providers", []) or [])
@@ -1331,6 +1343,7 @@ class RuntimeState:
             "gpt_options",
             "thinking",
             "proxy",
+            "token_limit",
         }
         unknown = set(data) - allowed
         if unknown:
@@ -1452,6 +1465,22 @@ class RuntimeState:
         self.events.publish("providers", {})
         return self._masked_provider(updated)
 
+    async def reorder_profiles(self, data: Any) -> dict:
+        if not isinstance(data, dict):
+            raise ApiError(400, "invalid_field", "请求体必须是对象")
+        ids = data.get("ids")
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ApiError(400, "invalid_field", "ids 必须是配置 ID 列表")
+        async with self._lock:
+            current = [p.get("id") for p in self.config.providers]
+            if len(ids) != len(current) or set(ids) != set(current):
+                raise ApiError(400, "invalid_field", "排序列表与现有配置不匹配")
+            by_id = {p.get("id"): p for p in self.config.providers}
+            self.config.providers = [by_id[i] for i in ids]
+            self.store.save_config(self.config)
+        self.events.publish("providers", {})
+        return self.providers_public()
+
     async def delete_profile(self, profile_id: str) -> dict:
         async with self._lock:
             existing = self._find_profile(profile_id)
@@ -1495,6 +1524,46 @@ class RuntimeState:
                     self.miboy._emit("resume", reason="model_switch")
         self.events.publish("config", {"modes": {"model": "swap"}})
         return {"active_provider": profile_id, "config": self.config_public()}
+
+    async def pin_profile(self, profile_id: str) -> dict:
+        """Move a profile to the top of the list and make it the active one."""
+        async with self._lock:
+            profile = self._find_profile(profile_id)
+            snapshot = self._snapshot()
+            old_provider = self.config.active_provider
+            others = [
+                p for p in self.config.providers if p.get("id") != profile_id
+            ]
+            self.config.providers = [profile] + others
+            for key in PROFILE_KEYS:
+                setattr(self.config, key, copy.deepcopy(profile.get(key)))
+            self.config.active_provider = profile_id
+            try:
+                await self.miboy.reload_chatbot()
+                self.store.save_config(self.config)
+            except Exception as exc:
+                self._restore(snapshot)
+                self.config.active_provider = old_provider
+                raise ApiError(
+                    400,
+                    "model_switch_failed",
+                    f"模型切换失败：{self._error_message(exc)}",
+                ) from exc
+            if hasattr(self.miboy, "quota_override"):
+                self.miboy.quota_override = False
+            if (
+                getattr(self.miboy, "paused", False)
+                and getattr(self.miboy, "pause_reason", None) == "profile_quota"
+            ):
+                self.miboy.paused = False
+                self.miboy.pause_reason = None
+                if hasattr(self.miboy, "_emit"):
+                    self.miboy._emit("resume", reason="model_switch")
+        self.events.publish("providers", {})
+        self.events.publish("config", {"modes": {"model": "swap"}})
+        result = self.providers_public()
+        result["config"] = self.config_public()
+        return result
 
     async def test_profile(self, data: Any) -> dict:
         if not isinstance(data, dict):

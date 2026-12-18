@@ -612,13 +612,7 @@
     var s = state.status;
     if (!cfg) return;
 
-    if (force || !isEditing($('current-model-form'))) {
-      fillModelFields('cur', cfg.model || '', cfg.api_base || '', cfg.api_format || '', cfg.proxy || '', cfg.gpt_options || {});
-      $('cur-thinking').value = THINKING_LABELS[cfg.thinking || ''] !== undefined ? cfg.thinking : '';
-      $('cur-api-key').value = '';
-      $('cur-api-key').placeholder = cfg.api_key ? ('已保存：' + cfg.api_key + '，留空保持不变') : '未设置 API Key';
-    }
-
+    
     if (force || !isEditing($('wake-form'))) {
       $('wk-keyword').value = (cfg.keyword || []).join('\n');
       $('wk-change').value = (cfg.change_prompt_keyword || []).join('\n');
@@ -873,9 +867,10 @@
   function onTtsProviderChange() {
     var providerKey = $('tts-provider').value;
     var def = TTS_PROVIDERS[providerKey] || TTS_PROVIDERS.custom;
-    var current = {};
-    try { current = parseJsonObject($('tts-options').value, 'tts_options'); } catch (err) { current = {}; }
-    renderTtsSimpleFields(providerKey, current);
+    // Switching provider: drop the previous provider's options so stale
+    // keys (voice/api_key/model/style) are not sent to the new backend.
+    $('tts-options').value = '';
+    renderTtsSimpleFields(providerKey, {});
     $('tts-provider-hint').textContent = def.hint || '';
     if (def.engine) {
       var engineSelect = $('tts-engine');
@@ -898,18 +893,52 @@
     var engine = $('tts-engine').value;
     var providerKey = TTS_PROVIDERS[engine] && engine !== 'custom' ? engine : 'custom';
     $('tts-provider').value = providerKey;
+    // Changing engine invalidates options belonging to the old engine.
+    if (providerKey !== 'custom') $('tts-options').value = '';
     var current = {};
-    try { current = parseJsonObject($('tts-options').value, 'tts_options'); } catch (err) { current = {}; }
+    if (providerKey === 'custom') {
+      try { current = parseJsonObject($('tts-options').value, 'tts_options'); } catch (err) { current = {}; }
+    }
     renderTtsSimpleFields(providerKey, current);
     $('tts-provider-hint').textContent = TTS_PROVIDERS[providerKey].hint || '';
   }
 
   /* ------------------------------------------------------------- providers */
 
+  function renderCurrentModel() {
+    var box = $('current-model-summary');
+    if (!box) return;
+    var data = state.providers || { active_provider: '', providers: [] };
+    var list = data.providers || [];
+    var active = list.filter(function (p) { return p.id === data.active_provider; })[0] || null;
+    var cfg = state.config || {};
+    if (!active && !cfg.model) {
+      box.innerHTML = '<div class="muted">还没有配置模型，点下面「新建配置」添加一个即可。</div>';
+      return;
+    }
+    var name = active ? active.name : '当前配置（未保存为档案）';
+    var model = active ? (active.model || '') : (cfg.model || '');
+    var apiBase = active ? (active.api_base || '') : (cfg.api_base || '');
+    var vendorKey = detectVendor(model, apiBase);
+    var thinking = active ? (active.thinking || '') : (cfg.thinking || '');
+    var apiKey = active ? (active.api_key || '') : (cfg.api_key || '');
+    var usage = active ? (active.usage_total || 0) : 0;
+    var limit = active ? (active.token_limit || 0) : 0;
+    var thinkingLabel = THINKING_LABELS[thinking] || THINKING_LABELS[''];
+    box.innerHTML =
+      '<div><strong>配置名称：</strong>' + esc(name) + ' <span class="badge active-badge">正在使用</span></div>' +
+      '<div><strong>服务商：</strong>' + esc((VENDORS[vendorKey] || VENDORS.custom).label) + '</div>' +
+      '<div><strong>模型：</strong>' + esc(model || '未设置') + '</div>' +
+      '<div><strong>思考模式：</strong>' + esc(thinkingLabel) + '</div>' +
+      '<div><strong>API Key：</strong>' + esc(apiKey || '未设置') + '</div>' +
+      (active ? '<div><strong>Token 用量：</strong>' + fmtTokens(usage) + (limit > 0 ? (' / ' + fmtTokens(limit) + '（用完自动切下一个）') : ' / 不限') + '</div>' : '');
+  }
+
   function renderProviders() {
     var box = $('providers-list');
     var data = state.providers || { active_provider: '', providers: [] };
     var list = data.providers || [];
+    renderCurrentModel();
     box.innerHTML = '';
     if (!list.length) {
       var empty = document.createElement('div');
@@ -918,7 +947,7 @@
       box.appendChild(empty);
       return;
     }
-    list.forEach(function (p) {
+    list.forEach(function (p, index) {
       var active = data.active_provider === p.id;
       var item = document.createElement('div');
       item.className = 'provider-item' + (active ? ' active' : '');
@@ -928,7 +957,7 @@
       var thinkingLabel = THINKING_LABELS[p.thinking || ''] || THINKING_LABELS[''];
       item.innerHTML =
         '<div class="provider-head">' +
-          '<span class="provider-name">' + esc(p.name) + '</span>' +
+          '<span class="provider-name">' + (index === 0 ? '📌 ' : '') + esc(p.name) + '</span>' +
           (active ? '<span class="badge active-badge">当前使用</span>' : '') +
           (p.exhausted ? '<span class="badge paused">额度已用完</span>' : '') +
           '<span class="muted small">' + esc(VENDORS[vendorKey].label) + ' · ' + esc(p.model) + '</span>' +
@@ -937,13 +966,15 @@
           '<div><strong>思考模式：</strong>' + esc(thinkingLabel) + '</div>' +
           '<div><strong>Token 用量：</strong>' + fmtTokens(p.usage_total || 0) + ((p.token_limit || 0) > 0 ? (' / ' + fmtTokens(p.token_limit) + '（用完自动切下一个）') : ' / 不限') + '</div>' +
           '<div><strong>API Key：</strong>' + esc(p.api_key || '未设置') + '</div>' +
-          '<div><strong>API Base：</strong>' + esc(p.api_base || '默认') + '</div>' +
-          '<div><strong>API Format：</strong>' + esc(p.api_format || '默认') + '</div>' +
-          '<div><strong>代理：</strong>' + esc(p.proxy || '无') + '</div>' +
-          '<div><strong>扩展参数：</strong>' + esc(JSON.stringify(gptOptions)) + '</div>' +
+          '<details class="advanced-box"><summary>高级信息</summary>' +
+            '<div><strong>API Base：</strong>' + esc(p.api_base || '默认') + '</div>' +
+            '<div><strong>API Format：</strong>' + esc(p.api_format || '默认') + '</div>' +
+            '<div><strong>代理：</strong>' + esc(p.proxy || '无') + '</div>' +
+            '<div><strong>扩展参数：</strong>' + esc(JSON.stringify(gptOptions)) + '</div>' +
+          '</details>' +
         '</div>' +
         '<div class="btn-row tight">' +
-          (active ? '' : '<button class="btn primary small-btn" data-action="activate" data-id="' + esc(p.id) + '" type="button">启用</button>') +
+          ((!active) ? '<button class="btn primary small-btn" data-action="pin" data-id="' + esc(p.id) + '" type="button">置顶并切换</button>' : '') +
           '<button class="btn small-btn" data-action="test" data-id="' + esc(p.id) + '" type="button">测试连接</button>' +
           '<button class="btn small-btn" data-action="edit" data-id="' + esc(p.id) + '" type="button">编辑</button>' +
           '<button class="btn danger-ghost small-btn" data-action="delete" data-id="' + esc(p.id) + '" type="button">删除</button>' +
@@ -989,6 +1020,8 @@
       $('profile-form').classList.remove('hidden');
     }
     $('profile-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    var nameInput = $('pf-name');
+    if (nameInput) { try { nameInput.focus({ preventScroll: true }); } catch (err) { nameInput.focus(); } }
   }
 
   function buildProfilePayload(forTest) {
@@ -1074,11 +1107,14 @@
       openProfileForm(profile);
       return;
     }
-    if (action === 'activate') {
+    if (action === 'pin' || action === 'activate') {
       setBusy(button, true);
       try {
-        await api('/api/providers/' + encodeURIComponent(id) + '/activate', { method: 'POST', body: {} });
-        toast('已切换到「' + profile.name + '」');
+        var url = action === 'pin'
+          ? '/api/providers/' + encodeURIComponent(id) + '/pin'
+          : '/api/providers/' + encodeURIComponent(id) + '/activate';
+        await api(url, { method: 'POST', body: {} });
+        toast(action === 'pin' ? ('已置顶并切换到「' + profile.name + '」') : ('已切换到「' + profile.name + '」'));
         await refreshConfigAndStatus();
       } catch (err) {
         if (!err.handled) toast(err.message, 'err');
@@ -1120,76 +1156,7 @@
 
   /* ---------------------------------------------------------- form handlers */
 
-  async function onSaveCurrentModel(event) {
-    event.preventDefault();
-    var button = $('btn-save-current');
-    var payload;
-    try {
-      payload = collectModelPayload('cur');
-    } catch (err) {
-      toast(err.message, 'err');
-      return;
-    }
-    var key = $('cur-api-key').value.trim();
-    if (key) payload.api_key = key;
-    setBusy(button, true);
-    try {
-      await api('/api/config', { method: 'PATCH', body: payload });
-      $('cur-api-key').value = '';
-      toast('模型已保存并切换');
-      await refreshConfigAndStatus();
-      await refreshSession();
-    } catch (err) {
-      if (!err.handled) toast(err.message, 'err');
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  async function onTestCurrent() {
-    var button = $('btn-test-current');
-    var box = $('cur-test-result');
-    box.classList.add('hidden');
-    var payload;
-    try {
-      payload = collectModelPayload('cur');
-    } catch (err) {
-      toast(err.message, 'err');
-      return;
-    }
-    var key = $('cur-api-key').value.trim();
-    if (key) payload.api_key = key;
-    setBusy(button, true);
-    try {
-      var result = await api('/api/providers/test', { method: 'POST', body: payload });
-      box.className = 'answer-box ok';
-      box.textContent = '连接成功，耗时 ' + result.latency_ms + ' ms，回复：' + (result.reply || '(空)');
-    } catch (err) {
-      if (!err.handled) {
-        box.className = 'answer-box err';
-        box.textContent = '测试失败：' + err.message;
-      }
-    } finally {
-      box.classList.remove('hidden');
-      setBusy(button, false);
-    }
-  }
-
-  async function onClearCurrentKey() {
-    if (!window.confirm('确定清除当前模型配置中的 API Key 吗？')) return;
-    var button = $('btn-clear-cur-key');
-    setBusy(button, true);
-    try {
-      await api('/api/config', { method: 'PATCH', body: { api_key: '' } });
-      toast('API Key 已清除');
-      await refreshConfigAndStatus();
-    } catch (err) {
-      if (!err.handled) toast(err.message, 'err');
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
+  
   function parseLines(text) {
     return text.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
   }
@@ -1249,6 +1216,18 @@
           return;
         }
         options = Object.assign({}, options);
+        if (providerKey !== 'custom' && def.fields && def.fields.length) {
+          // Remove fields that belong only to other providers (e.g. a stale
+          // MiMo voice/api_key left over after switching to Edge/OpenAI).
+          var own = {};
+          def.fields.forEach(function (f) { own[f.key] = true; });
+          Object.keys(TTS_PROVIDERS).forEach(function (k) {
+            if (k === providerKey) return;
+            ((TTS_PROVIDERS[k].fields) || []).forEach(function (f) {
+              if (!own[f.key]) delete options[f.key];
+            });
+          });
+        }
         var inputs = $('tts-simple-fields').querySelectorAll('input[data-tts-key]');
         for (var i = 0; i < inputs.length; i++) {
           var key = inputs[i].getAttribute('data-tts-key');
@@ -1910,11 +1889,7 @@
     $('btn-cancel-profile').addEventListener('click', resetProfileForm);
     $('providers-list').addEventListener('click', onProviderAction);
 
-    $('cur-vendor').addEventListener('change', function () { onVendorChange('cur'); });
     $('pf-vendor').addEventListener('change', function () { onVendorChange('pf'); });
-    $('current-model-form').addEventListener('submit', onSaveCurrentModel);
-    $('btn-test-current').addEventListener('click', onTestCurrent);
-    $('btn-clear-cur-key').addEventListener('click', onClearCurrentKey);
 
     $('wake-form').addEventListener('submit', onSaveWake);
     $('btn-save-tts').addEventListener('click', onSaveTts);
@@ -1951,7 +1926,6 @@
   }
 
   async function boot() {
-    fillVendorOptions($('cur-vendor'));
     fillVendorOptions($('pf-vendor'));
     bindEvents();
     try {

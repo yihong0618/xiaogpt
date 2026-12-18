@@ -204,8 +204,19 @@ async def provider_delete(request: web.Request) -> web.Response:
     return ok(result)
 
 
+async def provider_reorder(request: web.Request) -> web.Response:
+    payload = await read_json(request)
+    result = await _runtime(request).reorder_profiles(payload)
+    return ok(result)
+
+
 async def provider_activate(request: web.Request) -> web.Response:
     result = await _runtime(request).activate_profile(request.match_info["profile_id"])
+    return ok(result)
+
+
+async def provider_pin(request: web.Request) -> web.Response:
+    result = await _runtime(request).pin_profile(request.match_info["profile_id"])
     return ok(result)
 
 
@@ -396,6 +407,8 @@ def setup_routes(app: web.Application) -> None:
     app.router.add_get("/api/providers", providers_list)
     app.router.add_post("/api/providers", provider_create)
     app.router.add_post("/api/providers/test", provider_test)
+    app.router.add_post("/api/providers/reorder", provider_reorder)
     app.router.add_put("/api/providers/{profile_id}", provider_update)
     app.router.add_delete("/api/providers/{profile_id}", provider_delete)
     app.router.add_post("/api/providers/{profile_id}/activate", provider_activate)
+    app.router.add_post("/api/providers/{profile_id}/pin", provider_pin)
