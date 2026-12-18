@@ -94,10 +94,25 @@ class TetosFileTTS(TTS):
         # create the server
         handler = functools.partial(HTTPRequestHandler, directory=self.dirname.name)
         httpd = ThreadingHTTPServer(("", self.port), handler)
+        self.httpd = httpd
         # start the server in a new thread
-        server_thread = threading.Thread(target=httpd.serve_forever)
-        server_thread.daemon = True
+        server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         server_thread.start()
+        self._server_thread = server_thread
 
         self.hostname = get_hostname()
         logger.info(f"Serving on {self.hostname}:{self.port}")
+
+    def close(self) -> None:
+        httpd = getattr(self, "httpd", None)
+        if httpd is not None:
+            self.httpd = None
+            try:
+                httpd.shutdown()
+                httpd.server_close()
+            except Exception:
+                logger.debug("Error shutting down TTS HTTP server", exc_info=True)
+        try:
+            self.dirname.cleanup()
+        except Exception:
+            logger.debug("Error cleaning up TTS temp dir", exc_info=True)

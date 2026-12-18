@@ -44,6 +44,25 @@ PROVIDER_API_KEY_ENVS = {
 }
 
 KEY_WORD = ("帮我", "请")
+THINKING_MODES = ("", "off", "on")
+
+
+def normalize_thinking(value: Any) -> str:
+    """Normalize a thinking-mode setting to '', 'off' or 'on'."""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    text = str(value).strip().lower()
+    if text in ("", "default", "auto", "none"):
+        return "" if text in ("", "default", "auto") else "off"
+    if text in ("1", "true", "yes", "on", "enable", "enabled"):
+        return "on"
+    if text in ("0", "false", "no", "off", "disable", "disabled"):
+        return "off"
+    raise ValueError(f"Invalid thinking mode {value!r}, expected 'on' or 'off'")
+
+
 CHANGE_PROMPT_KEY_WORD = ("更改提示词",)
 PROMPT = "以下请用 300 字以内回答，请只回答文字不要带链接"
 # simulate_xiaoai_question
@@ -81,12 +100,52 @@ class Config:
     end_conversation: str = "结束持续对话"
     stream: bool = False
     tts: Literal[
-        "mi", "edge", "azure", "openai", "baidu", "google", "volc", "minimax", "fish"
+        "mi",
+        "mimo",
+        "edge",
+        "azure",
+        "openai",
+        "baidu",
+        "google",
+        "volc",
+        "minimax",
+        "fish",
     ] = "mi"
     tts_options: dict[str, Any] = field(default_factory=dict)
     gpt_options: dict[str, Any] = field(default_factory=dict)
+    # Thinking/reasoning mode for the active model: "" (model default),
+    # "off" (fast, no thinking) or "on" (reasoning enabled).
+    thinking: str = ""
+    # Named model configurations managed by the Web UI.
+    # Token usage limits (0 means unlimited). Exceeding a limit pauses takeover
+    # automatically until the period resets or the user resumes manually.
+    token_limit_daily: int = 0
+    token_limit_weekly: int = 0
+    token_limit_monthly: int = 0
+    token_limit_total: int = 0
+    providers: list[dict[str, Any]] = field(default_factory=list)
+    active_provider: str = ""
+    # Web management center settings (non-secret; password is stored hashed).
+    web: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.thinking = normalize_thinking(self.thinking)
+        for field_name in (
+            "token_limit_daily",
+            "token_limit_weekly",
+            "token_limit_monthly",
+            "token_limit_total",
+        ):
+            raw_limit = getattr(self, field_name, 0)
+            if raw_limit in (None, ""):
+                raw_limit = 0
+            try:
+                value = int(raw_limit)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid {field_name}: {raw_limit!r}") from exc
+            if value < 0:
+                raise ValueError(f"{field_name} must be >= 0")
+            setattr(self, field_name, value)
         if self.proxy:
             validate_proxy(self.proxy)
         if "model" in self.gpt_options:
