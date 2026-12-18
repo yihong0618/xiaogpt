@@ -727,8 +727,40 @@ class MiGPT:
                 f"{self.config.wakeup_command} {WAKEUP_KEYWORD} 0",
             )
         except Exception as exc:  # noqa: BLE001 - throttling must not restart xiaogpt
-            self.log.warning("Could not wake up xiaoai for next round: %s", exc)
+            message = str(exc)
+            if "client withdraw" in message:
+                self.log.warning(
+                    "Xiaomi throttled automatic wake-up; enable native continuous "
+                    "dialogue in the XiaoAi speaker App (连续对话) for reliable "
+                    "hands-free follow-ups: %s",
+                    message,
+                )
+            else:
+                self.log.warning("Could not wake up xiaoai for next round: %s", message)
             return None
+
+    def _schedule_wakeup(self, delay: float = 0.3) -> None:
+        """Keep XiaoAi listening after an answer without blocking the loop."""
+        if not self.in_conversation:
+            return
+        task = getattr(self, "_wakeup_task", None)
+        if task is not None and not task.done():
+            return
+
+        async def worker() -> None:
+            await asyncio.sleep(delay)
+            if not self.in_conversation:
+                return
+            for attempt in range(2):
+                if attempt:
+                    await asyncio.sleep(2)
+                if not self.in_conversation:
+                    return
+                result = await self.wakeup_xiaoai()
+                if result is not None:
+                    return
+
+        self._wakeup_task = asyncio.create_task(worker())
 
     def _conversation_command(self, query: str) -> Optional[str]:
         """Recognise start/end commands, including common spoken variants."""
@@ -853,7 +885,7 @@ class MiGPT:
                 self._emit("qa", **entry)
             if self.in_conversation:
                 print(f"继续对话，或用 `{self.config.end_conversation}` 结束对话")
-                await self.wakeup_xiaoai()
+                self._schedule_wakeup()
 
     async def speak(self, text_stream: AsyncIterator[str]) -> None:
         first_chunk = await text_stream.__anext__()
