@@ -1,0 +1,84 @@
+name: Build Image (GHCR)
+
+# 仅用于本 fork 的自用镜像构建：推送到 GitHub Container Registry，不推 Docker Hub。
+# 部署端只需 docker pull ghcr.io/district1655/xiaogpt:latest
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "xiaogpt/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "pdm.lock"
+      - ".github/workflows/docker-ghcr.yaml"
+  workflow_dispatch:
+    inputs:
+      extra_tag:
+        description: "可选的额外镜像标签（留空则只打 latest / sha / 日期标签）"
+        required: false
+        default: ""
+
+concurrency:
+  group: ghcr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/xiaogpt
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+            type=raw,value={{date 'YYYYMMDD-HHmm'}},enable={{is_default_branch}}
+            type=raw,value=${{ inputs.extra_tag }},enable=${{ inputs.extra_tag != '' }}
+          labels: |
+            org.opencontainers.image.title=xiaogpt
+            org.opencontainers.image.description=xiaogpt with built-in web admin console
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        run: |
+          {
+            echo "### 镜像已推送"
+            echo ""
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
