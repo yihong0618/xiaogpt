@@ -988,7 +988,50 @@
     return list.filter(function (p) { return p.id === id; })[0] || null;
   }
 
-  function resetProfileForm() {
+  function findSharedKeyProfile(provider, apiBase) {
+    var list = (state.providers && state.providers.providers) || [];
+    var prefix = (provider || '').trim().toLowerCase();
+    var base = (apiBase || '').trim().replace(/\/+$/, '').toLowerCase();
+    var matches = list.filter(function (p) {
+      if (!p.api_key || p.api_key === '未设置') return false;
+      if (p.id === state.editingProfileId) return false;
+      var pPrefix = (p.model || '').split(':')[0].trim().toLowerCase();
+      if (!prefix || pPrefix !== prefix) return false;
+      var pBase = (p.api_base || '').trim().replace(/\/+$/, '').toLowerCase();
+      return pBase === base;
+    });
+    if (!matches.length) return null;
+    var activeId = (state.providers && state.providers.active_provider) || '';
+    for (var i = 0; i < matches.length; i++) {
+      if (matches[i].id === activeId) return matches[i];
+    }
+    return matches[0];
+}
+
+function updateProfileKeyPlaceholder() {
+    var input = $('pf-api-key');
+    if (!input) return;
+    if (state.editingProfileId) {
+      var own = findProfile(state.editingProfileId);
+      if (own && own.api_key && own.api_key !== '未设置') {
+        input.placeholder = '已保存：' + own.api_key + '，留空保持原密钥';
+        return;
+      }
+    }
+    var vendorKey = $('pf-vendor').value;
+    var vendor = VENDORS[vendorKey] || VENDORS.custom;
+    var prefix = vendor.provider || '';
+    var raw = ($('pf-model').value || '').trim();
+    if (!prefix && raw.indexOf(':') >= 0) prefix = raw.split(':')[0];
+    var shared = findSharedKeyProfile(prefix, $('pf-api-base').value);
+    if (shared) {
+      input.placeholder = '留空自动复用「' + shared.name + '」的 API Key（' + shared.api_key + '）';
+    } else {
+      input.placeholder = '请输入 API Key（留空自动复用同平台已有密钥）';
+    }
+}
+
+function resetProfileForm() {
     state.editingProfileId = null;
     $('pf-name').value = '';
     $('pf-api-key').value = '';
@@ -1019,6 +1062,7 @@
       resetProfileForm();
       $('profile-form').classList.remove('hidden');
     }
+    updateProfileKeyPlaceholder();
     $('profile-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     var nameInput = $('pf-name');
     if (nameInput) { try { nameInput.focus({ preventScroll: true }); } catch (err) { nameInput.focus(); } }
@@ -1889,7 +1933,12 @@
     $('btn-cancel-profile').addEventListener('click', resetProfileForm);
     $('providers-list').addEventListener('click', onProviderAction);
 
-    $('pf-vendor').addEventListener('change', function () { onVendorChange('pf'); });
+    $('pf-vendor').addEventListener('change', function () { onVendorChange('pf'); updateProfileKeyPlaceholder(); });
+    $('pf-model').addEventListener('input', updateProfileKeyPlaceholder);
+    $('pf-api-base').addEventListener('input', updateProfileKeyPlaceholder);
+    $('pf-api-key').addEventListener('input', function () {
+      if (!$('pf-api-key').value.trim()) updateProfileKeyPlaceholder();
+    });
 
     $('wake-form').addEventListener('submit', onSaveWake);
     $('btn-save-tts').addEventListener('click', onSaveTts);

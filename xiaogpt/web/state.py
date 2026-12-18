@@ -1413,7 +1413,43 @@ class RuntimeState:
             result["thinking"] = validate_thinking(data["thinking"])
         if "proxy" in data:
             result["proxy"] = validate_proxy_value(data["proxy"])
+        if not result.get("api_key"):
+            shared_key = self._shared_api_key_for(
+                result.get("model", ""), result.get("api_base"), result.get("id")
+            )
+            if shared_key:
+                result["api_key"] = shared_key
         return result
+
+    def _shared_api_key_for(
+        self, model: str, api_base: Any, exclude_id: str = ""
+    ) -> str:
+        """Find an existing API key from another profile on the same platform."""
+        provider = str(model or "").split(":", 1)[0].strip().lower()
+        if not provider:
+            return ""
+        base = str(api_base or "").strip().rstrip("/").lower()
+        active_id = getattr(self.config, "active_provider", "") or ""
+        matches = []
+        for profile in getattr(self.config, "providers", []) or []:
+            if profile.get("id") == exclude_id:
+                continue
+            key = str(profile.get("api_key") or "").strip()
+            if not key:
+                continue
+            other_provider = (
+                str(profile.get("model") or "").split(":", 1)[0].strip().lower()
+            )
+            if other_provider != provider:
+                continue
+            other_base = str(profile.get("api_base") or "").strip().rstrip("/").lower()
+            if other_base != base:
+                continue
+            matches.append(profile)
+        for profile in matches:
+            if profile.get("id") == active_id:
+                return str(profile.get("api_key") or "").strip()
+        return str(matches[0].get("api_key") or "").strip() if matches else ""
 
     def _find_profile(self, profile_id: str) -> dict:
         for profile in self.config.providers:
