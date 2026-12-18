@@ -247,6 +247,8 @@ input::placeholder, textarea::placeholder { color: #5f7395; }
 
 .qa-list, .history-list { display: flex; flex-direction: column; gap: 10px; }
 .qa-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: #0c1427; }
+.qa-item.clickable { cursor: pointer; }
+.qa-item.clickable:hover { border-color: var(--accent); background: #101b33; }
 .qa-q { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
 .qa-a { color: #c6d6f2; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .qa-time { color: var(--muted); font-size: 11px; margin-top: 6px; }

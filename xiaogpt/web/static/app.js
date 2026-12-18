@@ -955,6 +955,25 @@
     }
   }
 
+  function applyDevice(device) {
+    var hwSelect = $('sys-hardware');
+    if (device.hardware) {
+      var exists = Array.prototype.some.call(hwSelect.options, function (opt) {
+        return opt.value === device.hardware;
+      });
+      if (!exists) {
+        var opt = document.createElement('option');
+        opt.value = device.hardware;
+        opt.textContent = device.hardware;
+        hwSelect.appendChild(opt);
+      }
+      hwSelect.value = device.hardware;
+    }
+    if (device.mi_did) $('sys-did').value = device.mi_did;
+    showTab('system');
+    toast('已填入 ' + (device.name || '设备') + '，确认后点“保存并重连”', 'ok');
+  }
+
   async function onDevices() {
     var button = $('btn-devices');
     var box = $('devices-list');
@@ -968,11 +987,16 @@
       } else {
         devices.forEach(function (d) {
           var row = document.createElement('div');
-          row.className = 'qa-item';
+          row.className = 'qa-item clickable';
+          row.setAttribute('title', '点击把型号和 DID 填入“系统与安全”');
           row.innerHTML =
-            '<div class="qa-q">' + esc(d.name || '(未命名设备)') + '</div>' +
+            '<div class="qa-q">' + esc(d.name || '(未命名设备)') +
+            ' <span class="muted small">点击填入</span></div>' +
             '<div class="muted small">型号 ' + esc(d.model || '-') + ' · hardware ' + esc(d.hardware || '-') +
             ' · DID ' + esc(d.mi_did || '-') + ' · deviceID ' + esc(d.device_id || '-') + '</div>';
+          row.addEventListener('click', function () {
+            applyDevice(d);
+          });
           box.appendChild(row);
         });
       }
