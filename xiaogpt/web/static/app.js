@@ -70,6 +70,11 @@
   var THINKING_LABELS = { '': '默认（跟随模型）', 'off': '快速模式（关闭思考）', 'on': '思考模式（开启推理）' };
 
   var TTS_PROVIDERS = {
+    mi: {
+      label: '小米 API 语音（小爱原生 TTS）', engine: 'mi',
+      hint: '直接调用小米 API 让小爱音箱播报，无需任何密钥，效果和上方“小爱自带语音”一致。',
+      fields: []
+    },
     edge: {
       label: '微软 Edge 语音（免费）', engine: 'edge',
       hint: '无需密钥，直接可用；音色不填默认 zh-CN-XiaoxiaoNeural。',
@@ -1222,22 +1227,26 @@
       var providerKey = $('tts-provider').value;
       var def = TTS_PROVIDERS[providerKey] || TTS_PROVIDERS.custom;
       var engine = providerKey === 'custom' ? $('tts-engine').value : def.engine;
-      if (!engine || engine === 'mi') { toast('请选择 TTS 服务商', 'err'); return; }
-      var options;
-      try {
-        options = parseJsonObject($('tts-options').value, 'tts_options');
-      } catch (err) {
-        toast(err.message, 'err');
-        return;
+      if (!engine) { toast('请选择 TTS 服务商', 'err'); return; }
+      if (engine === 'mi') {
+        payload = { tts: 'mi' };
+      } else {
+        var options;
+        try {
+          options = parseJsonObject($('tts-options').value, 'tts_options');
+        } catch (err) {
+          toast(err.message, 'err');
+          return;
+        }
+        options = Object.assign({}, options);
+        var inputs = $('tts-simple-fields').querySelectorAll('input[data-tts-key]');
+        for (var i = 0; i < inputs.length; i++) {
+          var key = inputs[i].getAttribute('data-tts-key');
+          var value = inputs[i].value.trim();
+          if (value) options[key] = value;
+        }
+        payload = { tts: engine, tts_options: options };
       }
-      options = Object.assign({}, options);
-      var inputs = $('tts-simple-fields').querySelectorAll('input[data-tts-key]');
-      for (var i = 0; i < inputs.length; i++) {
-        var key = inputs[i].getAttribute('data-tts-key');
-        var value = inputs[i].value.trim();
-        if (value) options[key] = value;
-      }
-      payload = { tts: engine, tts_options: options };
     }
     setBusy(button, true);
     try {
