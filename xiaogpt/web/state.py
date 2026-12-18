@@ -442,9 +442,10 @@ class RuntimeState:
         limit = int(active.get("token_limit") or 0)
         if limit <= 0 or self._model_usage_total(active.get("model", "")) < limit:
             # The active profile is usable again (limit raised / cleared).
-            if getattr(bot, "paused", False) and getattr(
-                bot, "pause_reason", None
-            ) == "profile_quota":
+            if (
+                getattr(bot, "paused", False)
+                and getattr(bot, "pause_reason", None) == "profile_quota"
+            ):
                 bot.paused = False
                 bot.pause_reason = None
                 bot.last_error = None
@@ -1531,9 +1532,7 @@ class RuntimeState:
             profile = self._find_profile(profile_id)
             snapshot = self._snapshot()
             old_provider = self.config.active_provider
-            others = [
-                p for p in self.config.providers if p.get("id") != profile_id
-            ]
+            others = [p for p in self.config.providers if p.get("id") != profile_id]
             self.config.providers = [profile] + others
             for key in PROFILE_KEYS:
                 setattr(self.config, key, copy.deepcopy(profile.get(key)))

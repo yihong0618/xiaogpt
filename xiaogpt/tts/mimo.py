@@ -30,13 +30,17 @@ DEFAULT_MIMO_VOICE = "mimo_default"
 
 
 class MiMoTTS(TetosFileTTS):
-    def __init__(self, mina_service: MiNAService, device_id: str, config: Config) -> None:
+    def __init__(
+        self, mina_service: MiNAService, device_id: str, config: Config
+    ) -> None:
         # Skip TetosFileTTS.__init__ because MiMo is not a tetos provider.
         TTS.__init__(self, mina_service, device_id, config)
         options = config.tts_options if isinstance(config.tts_options, dict) else {}
         self.api_key = str(options.get("api_key") or "").strip()
         if not self.api_key:
-            raise ValueError("小米 MiMo TTS 需要填写 API Key（在 mimo.mi.com 开放平台获取）")
+            raise ValueError(
+                "小米 MiMo TTS 需要填写 API Key（在 mimo.mi.com 开放平台获取）"
+            )
         self.model = str(options.get("model") or DEFAULT_MIMO_MODEL).strip()
         self.voice = str(options.get("voice") or DEFAULT_MIMO_VOICE).strip()
         self.style = str(
@@ -49,9 +53,7 @@ class MiMoTTS(TetosFileTTS):
             raise ValueError("音色设计模型（voicedesign）需要填写风格描述 style")
         self.dirname = tempfile.TemporaryDirectory(prefix="xiaogpt-mimo-")
         self._start_http_server()
-        self.api_base = str(
-            options.get("api_base") or DEFAULT_MIMO_API_BASE
-        ).strip()
+        self.api_base = str(options.get("api_base") or DEFAULT_MIMO_API_BASE).strip()
         try:
             self.timeout = float(options.get("timeout") or 60)
         except (TypeError, ValueError):
@@ -82,9 +84,7 @@ class MiMoTTS(TetosFileTTS):
             ) as resp:
                 raw = await resp.text()
                 if resp.status >= 400:
-                    raise RuntimeError(
-                        f"MiMo TTS HTTP {resp.status}: {raw[:200]}"
-                    )
+                    raise RuntimeError(f"MiMo TTS HTTP {resp.status}: {raw[:200]}")
                 try:
                     data = await resp.json(content_type=None)
                 except Exception as exc:  # noqa: BLE001
